@@ -465,10 +465,229 @@ export function parseSantanderPositionedTotals(positions: Positioned[][]) {
       if (explicitCredits.length > 1) return layoutError('PREVIOUS_CREDIT_AMBIGUOUS')
       if (explicitCredits.length === 1) printed = explicitCredits[0][1]
     }
+    if (!printed) {
+      // A fully paid previous statement can have an explicitly zero balance.
+      // Santander also exposes the visible currency cells as separate spans
+      // and sometimes the accessibility text is "menos N pesos" instead
+      // of "Saldo en pesos. Menos N". Accept that alternate wording only
+      // with a corroborating USD-zero cell in the same right-column row.
+      // Do not infer a missing credit from the final total.
+      const nearbyRows = rowsOf(page.filter((span) =>
+        Math.abs(span.y - previous.y) <= 22 && span.x >= 365 && span.x < 575
+      ))
+      const candidates: string[] = []
+      const numericCell = '(?:\\d{1,3}(?:\\.\\d{3})+|\\d+),\\d{2}'
+      const alternateNegative = new RegExp(
+        '^(?:menos\\s+(' + numericCell + ')\\s+pesos|\\$\\s*-\\s*(' +
+        numericCell + ')|-\\s*\\$\\s*(' + numericCell + '))\\.?
+  }
+  return { subtotal, finalTotal, taxesArs, previousCreditArs, minimumPaymentArs }
+}
+
+/**
+ * This deterministic adapter deliberately supports the uploaded Visa layout.
+ * Unknown/scanned layouts fail closed rather than hallucinating line items.
+ * Individual purchase values always remain excluded from LTC cash-flow totals.
+ */
+export function parseVisaTextPages(pages: string[][], fileSha256: string, positionedPages?: Positioned[][]): StatementExtraction {
+  if (pages[0]?.some((line) => /\bVISA GOLD\b/i.test(line)) &&
+      pages[0]?.some((line) => /CIERRE ACTUAL:/i.test(line))) {
+    return parseBancoCiudadVisaTextPages(pages, fileSha256)
+  }
+  if (pages.length < 2 || !pages[0].some((line) => /Resumen\s+Visa/i.test(line))) {
+    throw santanderLayoutError('HEADER_NOT_FOUND')
+  }
+  const published = positionedPages ? parseSantanderPositionedTotals(positionedPages) : null
+  const firstPage = pages[0].join(' ')
+  const allDates = firstPage.match(/\b\d{2}\/\d{2}\/\d{2}\b/g) || []
+  if (allDates.length < 6) throw santanderLayoutError('BILLING_DATES_NOT_FOUND')
+  const close = iso(allDates[2]); const due = iso(allDates[3])
+  const fullText = pages.flat().join(' ')
+  // Header totals are intentionally checked against the closing summary.
+  const totalsLine = pages[pages.length > 5 ? 5 : pages.length - 1]
+    .find((line) => /Total a pagar/i.test(line) && /Total en pesos/i.test(line))
+  const totalArs = totalsLine
+    ? /Total en pesos\D*([\d.]+,\d{2})/i.exec(totalsLine)?.[1]
+    : /Total a pagar.{0,300}?([\d.]+,\d{2})/i.exec(firstPage)?.[1]
+  const totalUsd = totalsLine
+    ? /Total en d[oó]lares\D*([\d.]+,\d{2})/i.exec(totalsLine)?.[1]
+    : /U\$S\s*([\d.]+,\d{2})/i.exec(firstPage)?.[1]
+  if ((!published && (!totalArs || !totalUsd)) || !close || !due) throw santanderLayoutError('AMOUNTS_OR_DATES_NOT_FOUND')
+
+  const parsed: CardLine[] = []
+  let lastDate = ''
+  let reading = false
+  for (let page = 1; page < Math.min(pages.length, 7); page++) {
+    for (const line of pages[page]) {
+      if (/^Movimientos de\b/i.test(line) || (page >= 2 && /^Fecha\s+Descripci[oó]n\s+Cuota\b/i.test(line))) {
+        reading = true
+        continue
+      }
+      if (/^Subtotal de\b/i.test(line) || /^Impuestos, intereses y percepciones/i.test(line)) {
+        reading = false
+        break
+      }
+      if (!reading || /^Fecha\s+Descripci[oó]n/i.test(line)) continue
+      let value = line
+      const date = /^(\d{2}\/\d{2}\/\d{2})\s+/.exec(value)
+      if (date) {
+        lastDate = iso(date[1])
+        value = value.slice(date[0].length)
+      }
+      const amount = extractMoney(value)
+      if (!amount || !lastDate) continue
+      const receipt = /\b(\d{6})\s+(-?[\d.,]+\s*(?:pesos|d[oó]lares))\s*$/i.exec(value)
+      if (!receipt) continue
+      const description = normalize(value.slice(0, receipt.index))
+      const installment = /(\d{1,2}\s+de\s+\d{1,2})$/i.exec(description)
+      const merchant = normalize(installment ? description.slice(0, installment.index) : description)
+      if (!merchant || merchant.length > 90 || !/^[0-9]{6}$/.test(receipt[1])) continue
+      parsed.push({
+        date: lastDate, merchant, currency: amount.currency,
+        amount: fixed(amount.cents), receipt: receipt[1],
+        installment: installment ? installment[1].replace(/\s+/g, ' ') : null,
+        sourcePage: page + 1, type: 'purchase', includeInCashFlow: false,
+      })
+    }
+  }
+  // A digital Santander PDF can have its 6-digit receipt and amount in
+  // different PDF.js text items. Prefer the geometry-based extraction when
+  // available, and keep exact per-currency reconciliation unchanged below.
+  if (positionedPages) {
+    const positionedItems = parseSantanderPositionedPurchases(positionedPages)
+    if (positionedItems.length) parsed.splice(0, parsed.length, ...positionedItems)
+  }
+  if (!parsed.length || parsed.length > 400) throw santanderLayoutError('MOVEMENT_ROWS_NOT_FOUND')
+  const subtotal = { ARS: 0, USD: 0 }
+  for (const item of parsed) subtotal[item.currency] += cents(Number(item.amount))
+  const purchaseTotalMatch = /Subtotal de[^\n]*?Subtotal en pesos\D*([\d.]+,\d{2})\.?\s*Subtotal en d[oó]lares\D*([\d.]+,\d{2})/i.exec(pages.flat().find((line) => /Subtotal de/i.test(line)) || '')
+  // Use the bank's published purchase subtotal as the independent check.
+  const expectedArs = published ? published.subtotal.ARS
+    : purchaseTotalMatch ? cents(decimal(purchaseTotalMatch[1])) : NaN
+  const expectedUsd = published ? published.subtotal.USD
+    : purchaseTotalMatch ? cents(decimal(purchaseTotalMatch[2])) : NaN
+  if (!Number.isFinite(expectedArs) || !Number.isFinite(expectedUsd) ||
+    expectedArs !== subtotal.ARS || expectedUsd !== subtotal.USD) {
+    throw new Error('STATEMENT_RECONCILIATION_FAILED')
+  }
+  const taxLine = pages.flat().find((l) => /Db\.rg\s*5617/i.test(l))
+  const tax = taxLine ? extractMoney(taxLine) : null
+  const previousCredit = /Saldo del resumen anterior[\s\S]{0,160}?Menos\s*([\d.]+,\d{2})/i.exec(fullText)
+  const previous = published ? published.previousCreditArs
+    : previousCredit ? -cents(decimal(previousCredit[1])) : 0
+  const taxes = published ? published.taxesArs
+    : tax?.currency === 'ARS' ? tax.cents : 0
+  const totalArsCents = published ? published.finalTotal.ARS : cents(decimal(totalArs!))
+  const totalUsdCents = published ? published.finalTotal.USD : cents(decimal(totalUsd!))
+  if (totalArsCents !== subtotal.ARS + previous + taxes || totalUsdCents !== subtotal.USD) {
+    throw new Error('STATEMENT_RECONCILIATION_FAILED')
+  }
+  const minLine = pages.flat().find((l) => /M[ií]nimo a pagar.*Total en pesos/i.test(l))
+  const minimum = minLine ? /Total en pesos\D*([\d.]+,\d{2})/i.exec(minLine)?.[1] : null
+  return {
+    schema: 'ltc.card-statement.v1',
+    fileSha256,
+    statement: {
+      cardBrand: 'Visa', institution: 'Santander',
+      closingDate: close, dueDate: due, period: close.slice(0, 7),
+      totals: { ARS: fixed(totalArsCents), USD: fixed(totalUsdCents) },
+      purchases: { ARS: fixed(subtotal.ARS), USD: fixed(subtotal.USD) },
+      minimumPaymentArs: published ? fixed(published.minimumPaymentArs)
+        : minimum ? fixed(cents(decimal(minimum))) : '0.00',
+      previousCreditArs: fixed(previous), taxesArs: fixed(taxes),
+      reconciliation: { ARS: true, USD: true },
+    },
+    items: parsed,
+    warnings: [
+      'Revisá los importes y categorías antes de guardar.',
+      'Los consumos son detalles del resumen y NO se agregan de nuevo al flujo de gastos de LTC.',
+      'Los consumos USD se mantienen separados; no se inventa una cotización.',
+      'No se guarda el PDF ni números completos de cuenta o tarjeta.',
+    ],
+    sourcePages: pages.length,
+  }
+}
+
+export async function extractVisaStatement(bytes: Uint8Array, sha: string): Promise<StatementExtraction> {
+  // Loaded only at request time; no browser PDF worker or canvas.
+  const pdfjs = require('pdfjs-dist/legacy/build/pdf.js')
+  // Next.js/Vercel bundles the PDF.js runtime separately from its fake worker.
+  // Importing the matching legacy worker explicitly ensures it is included in
+  // the serverless bundle; PDF.js reuses this handler without network access.
+  // Verified against an actual Vercel Node.js 24 function using a synthetic PDF.
+  const workerModule = require('pdfjs-dist/legacy/build/pdf.worker.js')
+  ;(globalThis as typeof globalThis & { pdfjsWorker?: unknown }).pdfjsWorker = workerModule
+  const loading = pdfjs.getDocument({ data: bytes, disableFontFace: true, useSystemFonts: false })
+  const pdf = await loading.promise as PdfDocument
+  try {
+    if (pdf.numPages < 2 || pdf.numPages > 12) throw new Error('UNSUPPORTED_PDF_LENGTH')
+    const positions: Positioned[][] = []
+    for (let number = 1; number <= pdf.numPages; number++) {
+      const page = await pdf.getPage(number)
+      const content = await page.getTextContent()
+      const positioned: Positioned[] = content.items
+        .filter((item) => typeof item.str === 'string' && Array.isArray(item.transform))
+        .map((item) => ({ text: String(item.str), x: item.transform![4], y: item.transform![5] }))
+      positions.push(positioned)
+    }
+    const layout = (baselineTolerance: number) => positions.map((items) =>
+      sortPdfTextLines(items, baselineTolerance))
+    try {
+      return parseVisaTextPages(layout(2.2), sha, positions)
+    } catch (firstError) {
+      // Different font sizes can split same-row text across PDF.js baselines.
+      // Try alternative text grouping, but NEVER loosen financial validation.
+      const supportedFailure = firstError instanceof Error &&
+        ['UNSUPPORTED_PDF_LAYOUT', 'STATEMENT_RECONCILIATION_FAILED'].includes(firstError.message)
+      if (!supportedFailure) throw firstError
+      let mismatch = firstError instanceof Error &&
+        firstError.message === 'STATEMENT_RECONCILIATION_FAILED' ? firstError : null
+      for (const tolerance of [4.5, 6.5]) {
+        try {
+          return parseVisaTextPages(layout(tolerance), sha, positions)
+        } catch (retryError) {
+          if (!(retryError instanceof Error)) throw retryError
+          if (retryError.message === 'STATEMENT_RECONCILIATION_FAILED') {
+            mismatch = retryError
+          } else if (retryError.message !== 'UNSUPPORTED_PDF_LAYOUT') {
+            throw retryError
+          }
+        }
+      }
+      // If any grouping yields purchases that disagree with the bank,
+      // report reconciliation failure rather than an unsupported layout.
+      // Only numeric field counts leave the process: banking data never do.
+      if (firstError instanceof Error && firstError.name === 'SANTANDER_MOVEMENT_ROWS_NOT_FOUND') {
+        console.error('[card-statement-pdf] Santander positioned row metrics', {
+          pages: santanderPositionedCounts(positions),
+          parsedRows: parseSantanderPositionedPurchases(positions).length,
+        })
+      }
+      throw mismatch || firstError
+    }
+  } finally {
+    await pdf.destroy()
+  }
+}
+, 'i',
+      )
+      const explicitZero = /^(?:\$\s*0,00|0,00\s*pesos|Saldo\s+en\s+pesos\s*\.?\s*0,00)\.?$/i
+      const usdZero = /^(?:U\s*\$\s*S\s*0,00|USD\s*0,00|0,00\s*d[oó]lares|Saldo\s+en\s+d[oó]lares\s*\.?\s*0,00)\.?$/i
+      for (const row of nearbyRows) {
+        const ars = normalize(row.items.filter((span) => span.x < 462).map((span) => span.text).join(' '))
+        const usd = normalize(row.items.filter((span) => span.x >= 462).map((span) => span.text).join(' '))
+        if (!usdZero.test(usd)) continue
+        const negative = alternateNegative.exec(ars)
+        if (negative) candidates.push(negative[1] || negative[2] || negative[3])
+        else if (explicitZero.test(ars)) candidates.push('0,00')
+      }
+      if (candidates.length > 1) return layoutError('PREVIOUS_CREDIT_AMBIGUOUS')
+      if (candidates.length === 1) printed = candidates[0]
+    }
     if (!printed) return layoutError('PREVIOUS_CREDIT_LABEL')
     const credit = cents(decimal(printed))
-    if (!Number.isSafeInteger(credit) || credit <= 0) return layoutError('PREVIOUS_CREDIT_CELL')
-    previousCreditArs = -credit
+    if (!Number.isSafeInteger(credit) || credit < 0) return layoutError('PREVIOUS_CREDIT_CELL')
+    previousCreditArs = credit === 0 ? 0 : -credit
   }
   return { subtotal, finalTotal, taxesArs, previousCreditArs, minimumPaymentArs }
 }

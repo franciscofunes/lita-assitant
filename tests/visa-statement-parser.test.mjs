@@ -565,3 +565,49 @@ test('Santander refuses duplicated subtotals and totals too far from subtotal pa
   separated[5] = separated[5].filter((span) => !/Subtotal/.test(span.text))
   assert.throws(() => parseSantanderPositionedTotals(separated), /UNSUPPORTED_PDF_LAYOUT/)
 })
+
+
+// Synthetic regression for production diagnostic SANTANDER_FOOTER_PREVIOUS_CREDIT_LABEL.
+// The exact December PDF was not available; do not put customer data in fixtures.
+const priorCells = (ars, usd = 'U$S 0,00', y = 384) => {
+  const sample = anchoredSantander()
+  sample[1] = sample[1].filter((span) => !/Saldo en pesos/.test(span.text))
+  sample[1].push({ text: ars, x: 390, y }, { text: usd, x: 503, y })
+  return sample
+}
+
+test('Santander accepts an explicitly zero prior balance on a displaced currency row', () => {
+  const sample = priorCells('$ 0,00')
+  sample[5].find((span) => /Total en pesos.*105,00/.test(span.text)).text =
+    'Total en pesos. 110,00.'
+  const result = parseVisaTextPages(pages, 'a'.repeat(64), sample)
+  assert.equal(result.statement.previousCreditArs, '0.00')
+  assert.deepEqual(result.statement.totals, { ARS: '110.00', USD: '20.00' })
+  assert.deepEqual(result.statement.reconciliation, { ARS: true, USD: true })
+  assert.ok(result.items.every((item) => item.includeInCashFlow === false))
+})
+
+test('Santander accepts alternate negative cell wording with corroborating USD zero', () => {
+  for (const value of ['menos 5,00 pesos', '$ -5,00', '-$ 5,00']) {
+    const result = parseVisaTextPages(pages, 'b'.repeat(64), priorCells(value))
+    assert.equal(result.statement.previousCreditArs, '-5.00')
+    assert.deepEqual(result.statement.reconciliation, { ARS: true, USD: true })
+  }
+})
+
+test('Santander rejects ambiguous, unsupported or mismatched prior balances', () => {
+  assert.throws(() => parseVisaTextPages(pages, 'c'.repeat(64), priorCells('menos 6,00 pesos')),
+    /STATEMENT_RECONCILIATION_FAILED/)
+  assert.throws(() => parseVisaTextPages(pages, 'c'.repeat(64), priorCells('$ 0,00')),
+    /STATEMENT_RECONCILIATION_FAILED/)
+  assert.throws(() => parseSantanderPositionedTotals(priorCells('menos 5,00 pesos', 'U$S 1,00')),
+    /UNSUPPORTED_PDF_LAYOUT/)
+  assert.throws(() => parseSantanderPositionedTotals(priorCells('+$ 5,00')),
+    /UNSUPPORTED_PDF_LAYOUT/)
+  const missing = priorCells('menos 5,00 pesos')
+  missing[1] = missing[1].filter((span) => span.text !== 'U$S 0,00')
+  assert.throws(() => parseSantanderPositionedTotals(missing), /UNSUPPORTED_PDF_LAYOUT/)
+  const duplicate = priorCells('menos 5,00 pesos')
+  duplicate[1].push({ text: '$ 0,00', x: 390, y: 417 }, { text: 'U$S 0,00', x: 503, y: 417 })
+  assert.throws(() => parseSantanderPositionedTotals(duplicate), /UNSUPPORTED_PDF_LAYOUT/)
+})

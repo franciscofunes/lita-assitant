@@ -465,10 +465,31 @@ export function parseSantanderPositionedTotals(positions: Positioned[][]) {
       if (explicitCredits.length > 1) return layoutError('PREVIOUS_CREDIT_AMBIGUOUS')
       if (explicitCredits.length === 1) printed = explicitCredits[0][1]
     }
+    if (!printed) {
+      // Accept alternate currency cells only with corroborating USD-zero
+      // evidence on the same printed row. Never infer credit from totals.
+      const nearbyRows = rowsOf(page.filter((span) =>
+        Math.abs(span.y - previous.y) <= 22 && span.x >= 365 && span.x < 575
+      ))
+      const candidates: string[] = []
+      const alternateNegative = /^(?:menos\s+((?:\d{1,3}(?:\.\d{3})+|\d+),\d{2})\s+pesos|\$\s*-\s*((?:\d{1,3}(?:\.\d{3})+|\d+),\d{2})|-\s*\$\s*((?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}))\.?$/i
+      const explicitZero = /^(?:\$\s*0,00|0,00\s*pesos|Saldo\s+en\s+pesos\s*\.?\s*0,00)\.?$/i
+      const usdZero = /^(?:U\s*\$\s*S\s*0,00|USD\s*0,00|0,00\s*d[oó]lares|Saldo\s+en\s+d[oó]lares\s*\.?\s*0,00)\.?$/i
+      for (const row of nearbyRows) {
+        const ars = normalize(row.items.filter((span) => span.x < 462).map((span) => span.text).join(' '))
+        const usd = normalize(row.items.filter((span) => span.x >= 462).map((span) => span.text).join(' '))
+        if (!usdZero.test(usd)) continue
+        const negative = alternateNegative.exec(ars)
+        if (negative) candidates.push(negative[1] || negative[2] || negative[3])
+        else if (explicitZero.test(ars)) candidates.push('0,00')
+      }
+      if (candidates.length > 1) return layoutError('PREVIOUS_CREDIT_AMBIGUOUS')
+      if (candidates.length === 1) printed = candidates[0]
+    }
     if (!printed) return layoutError('PREVIOUS_CREDIT_LABEL')
     const credit = cents(decimal(printed))
-    if (!Number.isSafeInteger(credit) || credit <= 0) return layoutError('PREVIOUS_CREDIT_CELL')
-    previousCreditArs = -credit
+    if (!Number.isSafeInteger(credit) || credit < 0) return layoutError('PREVIOUS_CREDIT_CELL')
+    previousCreditArs = credit === 0 ? 0 : -credit
   }
   return { subtotal, finalTotal, taxesArs, previousCreditArs, minimumPaymentArs }
 }

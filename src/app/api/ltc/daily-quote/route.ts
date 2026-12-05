@@ -52,7 +52,7 @@ export async function POST(req:NextRequest){
    const reserved=await claim.json()
    let text=fallback,source='local'
    try{
-     const query=call(root+':runQuery',{method:'POST',body:JSON.stringify({structuredQuery:{from:[{collectionId:'plannerItems'}],select:{fields:[{fieldPath:'type'},{fieldPath:'done'}]},limit:300}}})})
+     const query=call(root+':runQuery',{method:'POST',body:JSON.stringify({structuredQuery:{from:[{collectionId:'plannerItems'}],select:{fields:[{fieldPath:'type'},{fieldPath:'done'}]},limit:300}})})
      const records=previousDays(day).map(date=>call(root+'/plannerDays/'+date+'?mask.fieldPaths=habitIds&mask.fieldPaths=recurringTaskIds'))
      const [itemsResponse,...dayResponses]=await Promise.all([query,...records])
      if(!itemsResponse.ok||dayResponses.some(r=>!r.ok&&r.status!==404))throw Error('context')

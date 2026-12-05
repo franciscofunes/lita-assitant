@@ -1,0 +1,23 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {hashPushKey,validDeviceId,validPushToken,parsePushPreferences,defaultPushPreferences,testMessage,consumePushRate,publicDevice,deviceFields} from '../src/lib/ltcPush.ts'
+test('device tokens and preferences are bounded; payload has no personal data',()=>{
+ const token='a'.repeat(80)
+ assert.equal(validPushToken(token),true);assert.equal(validPushToken('https://example.com'),false)
+ assert.equal(validDeviceId(hashPushKey(token)),true)
+ assert.throws(()=>parsePushPreferences({...defaultPushPreferences,uid:'other'}))
+ assert.deepEqual(testMessage(token).message.data,{kind:'test'})
+ const fields=deviceFields('private',token,defaultPushPreferences)
+ assert.ok(!JSON.stringify(publicDevice({fields})).includes(token))
+ assert.ok(!JSON.stringify(publicDevice({fields})).includes('private'))
+})
+test('persistent per-user test limit and concurrency precondition',async()=>{
+ const docs=new Map()
+ const store={get:async path=>docs.get(path)||null,put:async(path,fields,previous)=>{if((docs.get(path)||null)!==previous)return false;docs.set(path,{fields});return true}}
+ const now=3600000
+ const results=await Promise.all(Array.from({length:5},()=>consumePushRate(store,'a',true,now)))
+ assert.equal(results.filter(Boolean).length,3)
+ assert.equal(await consumePushRate(store,'a',true,now),false)
+ assert.equal(await consumePushRate(store,'b',true,now),true)
+ assert.equal(await consumePushRate(store,'a',true,now+3600000),true)
+})

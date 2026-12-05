@@ -37,7 +37,7 @@ export async function pushAccessToken(config:ReturnType<typeof pushConfiguration
  cached={token:result.access_token,expires:Date.now()+Math.max(0,Math.min(3500,Number(result.expires_in)||0)-60)*1000,project:config.project,email:config.account.client_email}
  return cached.token
 }
-type Value={stringValue?:string,integerValue?:string,booleanValue?:boolean,mapValue?:{fields:Record<string,Value>}}
+type Value={stringValue?:string,integerValue?:string,booleanValue?:boolean,arrayValue?:{values:Value[]},mapValue?:{fields:Record<string,Value>}}
 type Document={fields?:Record<string,Value>,updateTime?:string}
 const sv=(v:string):Value=>({stringValue:v})
 const iv=(v:number):Value=>({integerValue:String(v)})

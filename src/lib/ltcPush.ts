@@ -3,12 +3,12 @@ import {createHash,createSign} from 'node:crypto'
 export const hashPushKey=(value:string)=>createHash('sha256').update(value).digest('hex')
 export const validDeviceId=(value:unknown):value is string=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value)
 export const validPushToken=(value:unknown):value is string=>typeof value==='string'&&value.length>=20&&value.length<=4096&&/^[A-Za-z0-9:_-]+$/.test(value)
-export const defaultPushPreferences={tasks:true,habits:true,finance:true,quote:false}
+export const defaultPushPreferences={tasks:true,habits:true,finance:true,quote:false,quotePersonalize:false}
 export function parsePushPreferences(value:unknown){
  if(!value||typeof value!=='object'||Array.isArray(value))throw Error('INVALID_PREFERENCES')
  const data=value as Record<string,unknown>
- if(Object.keys(data).length!==4||Object.keys(defaultPushPreferences).some(k=>typeof data[k]!=='boolean'))throw Error('INVALID_PREFERENCES')
- return {tasks:data.tasks as boolean,habits:data.habits as boolean,finance:data.finance as boolean,quote:data.quote as boolean}
+ if(Object.keys(data).some(k=>!Object.prototype.hasOwnProperty.call(defaultPushPreferences,k))||['tasks','habits','finance','quote'].some(k=>typeof data[k]!=='boolean')||('quotePersonalize' in data&&typeof data.quotePersonalize!=='boolean'))throw Error('INVALID_PREFERENCES')
+ return {tasks:data.tasks as boolean,habits:data.habits as boolean,finance:data.finance as boolean,quote:data.quote as boolean,quotePersonalize:data.quote===true&&data.quotePersonalize===true}
 }
 export function testMessage(token:string){
  return {message:{token,data:{kind:'test'},webpush:{headers:{TTL:'120',Urgency:'normal'}}}}

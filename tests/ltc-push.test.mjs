@@ -21,3 +21,11 @@ test('persistent per-user test limit and concurrency precondition',async()=>{
  assert.equal(await consumePushRate(store,'b',true,now),true)
  assert.equal(await consumePushRate(store,'a',true,now+3600000),true)
 })
+
+test('old device settings never opt into background AI; explicit consent requires quote delivery',()=>{
+ const old={tasks:true,habits:true,finance:true,quote:true}
+ assert.equal(parsePushPreferences(old).quotePersonalize,false)
+ assert.equal(parsePushPreferences({...old,quotePersonalize:true}).quotePersonalize,true)
+ assert.equal(parsePushPreferences({...old,quote:false,quotePersonalize:true}).quotePersonalize,false)
+ assert.throws(()=>parsePushPreferences({...old,quotePersonalize:'yes'}))
+})

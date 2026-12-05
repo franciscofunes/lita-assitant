@@ -1,5 +1,5 @@
 import {createHash,timingSafeEqual} from 'node:crypto'
-export type Kind='tasks'|'habits'|'finance'
+export type Kind='tasks'|'habits'|'finance'|'quote'
 export type Candidate={kind:Kind,key:string}
 type Item={id:string,type?:string,date?:string,time?:string,remind?:boolean,done?:boolean,weekdays?:number[]}
 type Due={id:string,dueDate?:string,status?:string,leadDays?:number,sourceType?:string}
@@ -43,6 +43,7 @@ export function dueCandidates(items:Item[],records:Record<string,DayRecord>,fina
   const lead=Number.isInteger(item.leadDays)?Math.min(30,Math.max(0,item.leadDays!)):5
   if(item.dueDate>=day&&item.dueDate<=shift(day,lead))add('finance',item.id,item.dueDate)
  }
+ if(prefs.quote&&clock>=defaultTime)add('quote','daily',day)
  return Array.from(new Map(result.map(c=>[c.key,c])).values())
 }
 export function unclaimed(candidates:Candidate[],keys:string[],limit=1000){
@@ -54,6 +55,7 @@ export function schedulerAuthorized(header:string|null,secret:string|undefined){
  const a=createHash('sha256').update(header).digest(),b=createHash('sha256').update('Bearer '+secret).digest()
  return timingSafeEqual(a,b)
 }
-export function scheduledMessage(token:string,kind:Kind){
- return {message:{token,data:{kind},webpush:{headers:{TTL:'3600',Urgency:'normal'}}}}
+export function scheduledMessage(token:string,kind:Kind,quote?:string){
+ const data=kind==='quote'&&quote?{kind,text:quote}:{kind}
+ return {message:{token,data,webpush:{headers:{TTL:'3600',Urgency:'normal'}}}}
 }

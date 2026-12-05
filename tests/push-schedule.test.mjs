@@ -21,3 +21,10 @@ test('authorization, bounded reservation and privacy-safe payload',()=>{
  assert.equal(unclaimed([{kind:'tasks',key:'a'},{kind:'habits',key:'b'}],[],1).length,1)
  assert.deepEqual(scheduledMessage('token','finance').message.data,{kind:'finance'})
 })
+
+test('daily quote is opt-in, after 09 local, once per device day',()=>{
+ const prefs={quote:true};assert.deepEqual(dueCandidates([],{},[],day,'08:59',prefs),[])
+ const due=dueCandidates([],{},[],day,'09:00',prefs);assert.equal(due.length,1);assert.equal(due[0].kind,'quote')
+ assert.deepEqual(unclaimed(due,[due[0].key]),[]);assert.deepEqual(dueCandidates([],{},[],day,'09:00',{}),[])
+ assert.deepEqual(scheduledMessage('token','quote','Un pequeño paso también es progreso.').message.data,{kind:'quote',text:'Un pequeño paso también es progreso.'})
+})

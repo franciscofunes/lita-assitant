@@ -1,0 +1,18 @@
+name: LTC push checks
+on:
+  pull_request:
+    paths:
+      - 'src/lib/ltcPush.ts'
+      - 'src/app/api/ltc/push/**'
+      - 'tests/ltc-push.test.mjs'
+      - '.github/workflows/ltc-push.yml'
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test tests/ltc-push.test.mjs
+      - run: npm ci --ignore-scripts --no-audit --no-fund && npm run build

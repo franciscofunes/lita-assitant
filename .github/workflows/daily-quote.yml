@@ -1,0 +1,25 @@
+name: Daily quote checks
+on:
+  pull_request:
+    paths:
+      - 'src/app/api/ltc/daily-quote/**'
+      - 'src/lib/dailyQuote.ts'
+      - 'tests/daily-quote.test.mjs'
+      - '.github/workflows/daily-quote.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'src/app/api/ltc/daily-quote/**'
+      - 'src/lib/dailyQuote.ts'
+      - 'tests/daily-quote.test.mjs'
+      - '.github/workflows/daily-quote.yml'
+jobs:
+  quote:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test tests/daily-quote.test.mjs
+      - run: npm ci --ignore-scripts --no-audit --no-fund && npm run build

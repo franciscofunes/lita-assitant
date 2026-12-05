@@ -7,12 +7,32 @@ const methods = new Set(['transferencia','debito','credito','efectivo','otro'])
 type FireValue = { stringValue?: string; integerValue?: string; doubleValue?: number; mapValue?: {fields?: Record<string, FireValue>} }
 type Row = { document?: { fields?: Record<string, FireValue> } }
 const str = (v?: FireValue) => typeof v?.stringValue === 'string' ? v.stringValue.trim() : ''
-const numeric = (v?: FireValue) => {
-  const raw = v?.doubleValue ?? v?.integerValue ?? v?.stringValue
-  if (raw === undefined || !/^\d+(\.\d+)?$/.test(String(raw))) return ''
-  const value = Number(raw)
-  return Number.isFinite(value) && value > 0 ? String(value) : ''
+// Expand exponent notation before validation. Never round history into a
+// different financial value or suggest a number the LTC form cannot accept.
+export function normalizeSuggestionNumber(raw: unknown, field: string): string {
+ const precision = field==='amount'?2:field==='currencyQuantity'?8:field==='currencyExchangeRate'?10:null
+ if(precision===null||(typeof raw!=='number'&&typeof raw!=='string'))return ''
+ const input=String(raw).trim()
+ if(input.length>64)return ''
+ const match=/^(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d{1,3}))?$/.exec(input)
+ if(!match)return ''
+ const exponent=Number(match[3]||0), integer=match[1], fraction=match[2]||''
+ if(Math.abs(exponent)>30)return ''
+ const digits=integer+fraction, position=integer.length+exponent
+ const expanded=position<=0?'0.'+'0'.repeat(-position)+digits:position>=digits.length?digits+'0'.repeat(position-digits.length):digits.slice(0,position)+'.'+digits.slice(position)
+ const [whole,decimal='']=expanded.split('.')
+ const normalizedWhole=whole.replace(/^0+(?=\d)/,'')
+ const normalizedDecimal=decimal.replace(/0+$/,'')
+ if(normalizedDecimal.length>precision)return ''
+ const value=normalizedWhole+(normalizedDecimal?'.'+normalizedDecimal:'')
+ const number=Number(value)
+ if(!Number.isFinite(number)||number<=0||number>=1e15)return ''
+ // LTC's FX field is ARS per USD, not its inverse. Ignore sub-peso
+ // historical rates rather than reusing likely corrupt records.
+ if(field==='currencyExchangeRate'&&number<1)return ''
+ return value
 }
+const numeric = (v: FireValue|undefined, field: string) => normalizeSuggestionNumber(v?.doubleValue ?? v?.integerValue ?? v?.stringValue,field)
 export function buildCandidates(rows: Row[], category: string, currency: string, fields: string[]): Suggestions {
   const result: Suggestions = {}
   for (const field of fields) {
@@ -24,7 +44,7 @@ export function buildCandidates(rows: Row[], category: string, currency: string,
       const custom = f.customDetails?.mapValue?.fields
       const value = field === 'name' ? str(f.expenseName)
         : field === 'counterparty' || field === 'paymentMethod' ? str(custom?.[field])
-        : numeric(f[field])
+        : numeric(f[field],field)
       if (!value || value.length > (field === 'counterparty' ? 80 : 200) || /[<>\x00-\x1f]/.test(value)) continue
       if (field === 'paymentMethod' && !methods.has(value)) continue
       counts.set(value,(counts.get(value) || 0)+1)

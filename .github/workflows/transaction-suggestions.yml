@@ -1,0 +1,25 @@
+name: Transaction suggestion checks
+on:
+  pull_request:
+    paths:
+      - 'src/lib/transactionSuggestions.ts'
+      - 'src/app/api/ltc/transaction-suggestions/**'
+      - 'tests/transaction-suggestions.test.mjs'
+      - '.github/workflows/transaction-suggestions.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'src/lib/transactionSuggestions.ts'
+      - 'src/app/api/ltc/transaction-suggestions/**'
+      - 'tests/transaction-suggestions.test.mjs'
+      - '.github/workflows/transaction-suggestions.yml'
+jobs:
+  suggestions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test tests/transaction-suggestions.test.mjs
+      - run: npm ci --ignore-scripts --no-audit --no-fund && npm run build

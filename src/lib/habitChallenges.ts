@@ -11,7 +11,7 @@ export function challengePeriod(day:string,frequency:'daily'|'weekly'){
  if(frequency==='daily')return day
  const date=new Date(day+'T12:00:00Z');date.setUTCDate(date.getUTCDate()-(date.getUTCDay()+6)%7);return date.toISOString().slice(0,10)
 }
-export function parseChallengeRequest(input:unknown){
+export function parseChallengeRequest(input:unknown): Omit<Challenge,'question'|'feedback'> & {action:'open'|'evaluate'} {
  if(!input||typeof input!=='object'||Array.isArray(input))throw Error('INVALID_INPUT')
  const b=input as Record<string,unknown>
  if(b.consent!==true||!['open','evaluate'].includes(String(b.action)))throw Error('INVALID_INPUT')

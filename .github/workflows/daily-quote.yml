@@ -4,6 +4,7 @@ on:
     paths:
       - 'src/app/api/ltc/daily-quote/**'
       - 'src/lib/dailyQuote.ts'
+      - 'src/lib/quoteCatalog.ts'
       - 'tests/daily-quote.test.mjs'
       - '.github/workflows/daily-quote.yml'
   push:
@@ -11,6 +12,7 @@ on:
     paths:
       - 'src/app/api/ltc/daily-quote/**'
       - 'src/lib/dailyQuote.ts'
+      - 'src/lib/quoteCatalog.ts'
       - 'tests/daily-quote.test.mjs'
       - '.github/workflows/daily-quote.yml'
 jobs:

@@ -5,6 +5,9 @@ on:
       - 'src/lib/ltcPush.ts'
       - 'src/lib/pushSchedule.ts'
       - 'src/lib/pushDispatcher.ts'
+      - 'src/lib/pushDailyQuote.ts'
+      - 'src/lib/dailyQuote.ts'
+      - 'tests/push-daily-quote.test.mjs'
       - 'tests/push-schedule.test.mjs'
       - '.github/workflows/ltc-push-dispatch.yml'
       - 'src/app/api/ltc/push/**'
@@ -18,5 +21,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: node --test tests/ltc-push.test.mjs tests/push-schedule.test.mjs
+      - run: node --test tests/ltc-push.test.mjs tests/push-schedule.test.mjs tests/push-daily-quote.test.mjs
       - run: npm ci --ignore-scripts --no-audit --no-fund && npm run build

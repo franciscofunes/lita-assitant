@@ -51,7 +51,7 @@ export async function dispatchPush(now=new Date()){
   const {day,clock}=localSchedule(now)
   const devices=await query('','ltcPushDevices',['uid','token','updatedAtMs','preferences'],deviceBatch,validDeviceId(cursor)?cursor:undefined)
   const shared=new Map<string,Promise<any>>()
-  function once<T>(key:string,load:()=>Promise<T>):Promise<T>{
+  const once=<T>(key:string,load:()=>Promise<T>):Promise<T>=>{
    if(!shared.has(key))shared.set(key,load());return shared.get(key) as Promise<T>
   }
   await Promise.all(devices.map(async device=>{

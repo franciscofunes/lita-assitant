@@ -59,3 +59,17 @@ export function scheduledMessage(token:string,kind:Kind,quote?:string){
  const data=kind==='quote'&&quote?{kind,text:quote}:{kind}
  return {message:{token,data,webpush:{headers:{TTL:'3600',Urgency:'normal'}}}}
 }
+
+// A single-field filter avoids scanning completed/unconfigured history.
+// A date interval matches the maximum lead time supported by dueCandidates.
+export function reminderQueryOptions(collection:string,day:string){
+ if(collection==='plannerItems')return {where:{fieldFilter:{field:{fieldPath:'remind'},op:'EQUAL',value:{booleanValue:true}}}}
+ if(collection==='notifications')return {
+  where:{compositeFilter:{op:'AND',filters:[
+   {fieldFilter:{field:{fieldPath:'dueDate'},op:'GREATER_THAN_OR_EQUAL',value:{stringValue:day}}},
+   {fieldFilter:{field:{fieldPath:'dueDate'},op:'LESS_THAN_OR_EQUAL',value:{stringValue:shift(day,30)}}}
+  ]}},
+  orderBy:[{field:{fieldPath:'dueDate'},direction:'ASCENDING'}]
+ }
+ return {}
+}

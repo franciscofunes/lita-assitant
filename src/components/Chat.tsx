@@ -25,6 +25,7 @@ import TransactionMarkdownWizard from '@/components/TransactionMarkdownWizard'
 import { requestedFinancialPeriod } from '@/lib/financialPeriods'
 import { requestedSpendingForecast } from '@/lib/spendingForecast'
 import { formatVerifiedSpendingForecast } from '@/lib/verifiedSpendingAnswer'
+import { requestedSavingsGoals, formatSavingsGoals } from '@/lib/savingsGoals'
 import { formatVerifiedSavingsAnswer, requestedSavingsEstimate } from '@/lib/savingsAnswer'
 import { parseCardsVisualReport, parseSpendingVisualReport, type VisualReport } from '@/lib/visualReport'
 import VisualForecastReport from '@/components/VisualForecastReport'
@@ -112,6 +113,7 @@ const transactionPrompts = [
 ]
 
 const transactionForecastPrompts = [
+  '¿Cómo voy con mis metas de ahorro?',
   '¿Cuánto voy a gastar el próximo mes?',
   'Proyectá mis gastos de los próximos 3 meses por moneda',
   '¿En qué categorías probablemente gastaré más el mes que viene?',
@@ -702,7 +704,7 @@ export function Chat() {
     })
   }
 
-  const requestForecast = async (): Promise<Record<string, unknown> | null> => {
+  const requestForecast = async (scope?: 'savings-goals'): Promise<Record<string, unknown> | null> => {
     const origin = parentOriginRef.current
     if (!origin || window.parent === window) return null
     const requestId = createChatId()
@@ -715,7 +717,7 @@ export function Chat() {
         window.clearTimeout(timer)
         resolve(value)
       })
-      window.parent.postMessage({ type: 'lita:forecast:request', payload: { requestId } }, origin)
+      window.parent.postMessage({ type: 'lita:forecast:request', payload: { requestId, ...(scope ? {scope} : {}) } }, origin)
     })
   }
 
@@ -812,6 +814,23 @@ export function Chat() {
     const question = input.trim()
     if (!question || isLoading || readingHistory) {
       event.preventDefault()
+      return
+    }
+    if (requestedSavingsGoals(question) && financialContext?.section === 'transactions') {
+      event.preventDefault()
+      if (financialContext.privacyHidden === true) return
+      setReadingHistory(true)
+      try {
+        const result = await requestForecast('savings-goals')
+        if (currentHostContextRef.current?.section !== 'transactions' || currentHostContextRef.current?.privacyHidden === true) return
+        setInput('')
+        setMessages([...messages,{id:createChatId(),role:'user',content:question},{id:createChatId(),role:'assistant',content:formatSavingsGoals(result)}])
+      } catch {
+        if (currentHostContextRef.current?.section === 'transactions' && currentHostContextRef.current?.privacyHidden !== true) {
+          setInput('')
+          setMessages([...messages,{id:createChatId(),role:'user',content:question},{id:createChatId(),role:'assistant',content:'No pude consultar tus metas. Intentá nuevamente.'}])
+        }
+      } finally {setReadingHistory(false)}
       return
     }
     const forecast = financialContext?.section === 'transactions' &&

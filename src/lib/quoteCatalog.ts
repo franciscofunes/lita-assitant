@@ -140,7 +140,7 @@ export const quoteCatalog = [
 export const quoteByText = (text:string) => quoteCatalog.find(q=>q.text===text);
 export const quoteById = (id:string) => quoteCatalog.find(q=>q.id===id);
 export function normalizedFavorites(ids:unknown):string[]{
- return Array.isArray(ids)?[...new Set<string>(ids.filter(id=>typeof id==='string'&&quoteById(id)))]:[];
+ return Array.isArray(ids)?Array.from(new Set<string>(ids.filter(id=>typeof id==='string'&&quoteById(id)))):[];
 }
 export function recommendedQuote(day:string,uid='',favoriteIds:unknown=[]){
  const favorites=normalizedFavorites(favoriteIds);

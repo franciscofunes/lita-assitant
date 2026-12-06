@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
+import {quoteCatalog,recommendedQuote,favoritesFromFields} from '../src/lib/quoteCatalog.ts'
 import {quoteDay,previousDays,fallbackQuote,cleanQuote,quoteContext} from '../src/lib/dailyQuote.ts'
 test('Argentina midnight and deterministic fallback',()=>{
  assert.equal(quoteDay(new Date('2026-12-06T02:59:59Z')),'2026-12-05')
@@ -16,11 +17,24 @@ test('bounded quote and aggregate context excludes private user data',()=>{
  assert.equal(context.recentHabitChecks,1);assert.equal(context.goals,1)
  assert.ok(!/SECRET|secret-id|private|targetCents/.test(JSON.stringify(context)))
 })
-test('route reserves before model call and uses verified UID only',()=>{
+test('route reserves editorial selection using verified UID only',()=>{
  const route=readFileSync(new URL('../src/app/api/ltc/daily-quote/route.ts',import.meta.url),'utf8')
- assert.ok(route.indexOf('currentDocument.exists=false')<route.indexOf("provider.baseUrl+'/chat/completions'"))
+ assert.ok(route.indexOf('plannerQuotePreferences/favorites')<route.indexOf('currentDocument.exists=false'))
+ assert.ok(!route.includes('/chat/completions'))
  assert.ok(route.includes('verifyLtcFirebaseToken(authorization)'))
  assert.ok(route.includes('currentDocument.updateTime='))
- assert.ok(route.includes('mask.fieldPaths=habitIds&mask.fieldPaths=recurringTaskIds'))
+ assert.ok(!route.includes('plannerItems')&&!route.includes('plannerDays'))
  assert.ok(route.includes("Cache-Control':'private, no-store'"))
+})
+
+test('favorite affinity is deterministic, with exploration and valid source records',()=>{
+ const favorites=favoritesFromFields({ids:{arrayValue:{values:[{stringValue:'robinson-economics'},{stringValue:'unknown'}]}}})
+ assert.deepEqual(favorites,['robinson-economics'])
+ const days=Array.from({length:28},(_,i)=>new Date(Date.UTC(2027,0,i+1)).toISOString().slice(0,10))
+ const selected=days.map(day=>recommendedQuote(day,'qa',favorites))
+ const baseline=days.map(day=>recommendedQuote(day,'qa'))
+ assert.ok(selected.filter(q=>q.category==='Economía').length>baseline.filter(q=>q.category==='Economía').length)
+ assert.ok(selected.some(q=>q.category!=='Economía'))
+ assert.ok(selected.every(q=>q.id!==favorites[0]))
+ assert.ok(quoteCatalog.every(q=>q.author&&q.reference&&cleanQuote(q.text)===q.text))
 })

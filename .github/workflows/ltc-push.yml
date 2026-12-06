@@ -7,6 +7,7 @@ on:
       - 'src/lib/pushDispatcher.ts'
       - 'src/lib/pushDailyQuote.ts'
       - 'src/lib/dailyQuote.ts'
+      - 'src/lib/quoteCatalog.ts'
       - 'tests/push-daily-quote.test.mjs'
       - 'tests/push-schedule.test.mjs'
       - '.github/workflows/ltc-push-dispatch.yml'

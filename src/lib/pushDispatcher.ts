@@ -2,9 +2,8 @@ import {randomUUID} from 'node:crypto'
 import {pushConfiguration,pushAccessToken,firestorePushClient,validDeviceId,validPushToken} from './ltcPush'
 import {localSchedule,shift,dueCandidates,unclaimed,scheduledMessage,reminderQueryOptions} from './pushSchedule'
 import type {Kind} from './pushSchedule'
-import {getPushDailyQuote,quoteContext,previousDays} from './pushDailyQuote'
+import {getPushDailyQuote} from './pushDailyQuote'
 import {fallbackQuote} from './dailyQuote'
-import {getProviderAttemptOrder,resolveProviderAuthToken} from './aiProviders'
 type V=any
 const str=(v:V)=>typeof v?.stringValue==='string'?v.stringValue:''
 const num=(v:V)=>Number(v?.integerValue??v?.doubleValue)
@@ -82,17 +81,7 @@ export async function dispatchPush(now=new Date()){
     if(!await store.put(path,{day:sv(day),keys:list([...keys,...pending.map(c=>c.key)])},state))return
     const kinds=Array.from(new Set(pending.map(c=>c.kind)))
     const stillAllowed=async()=>{const latest=await store.get('ltcPushDevices/'+id);return !!latest&&latest.updateTime===current.updateTime}
-    const loadQuote=async()=>getPushDailyQuote({store,uid,day,personalize:bool(prefs.quotePersonalize),stillAllowed,
-     context:async()=>{
-      const [rows,...records]=await Promise.all([once(uid+':quote-context',()=>query(parent,'plannerItems',['type','done'],300)),...previousDays(day).map(async date=>{
-       const r=await call(root+'/'+parent+'/plannerDays/'+date+'?mask.fieldPaths=habitIds&mask.fieldPaths=recurringTaskIds');if(r.status===404)return {};if(!r.ok)throw Error('QUOTE_CONTEXT');return fields(await r.json())
-      })]);return quoteContext(rows.map(fields),records)
-     },
-     generate:async activity=>{
-      const provider=getProviderAttemptOrder()[0];if(!provider)return null
-      const auth=await resolveProviderAuthToken(provider);if(!auth)return null
-      const r=await fetch(provider.baseUrl+'/chat/completions',{method:'POST',headers:{...provider.headers,Authorization:'Bearer '+auth,'Content-Type':'application/json'},signal:AbortSignal.timeout(6000),cache:'no-store',body:JSON.stringify({model:provider.model,messages:[{role:'system',content:'Escribí UNA frase motivadora original y cálida, en español rioplatense, de 20 a 180 caracteres. Usá los conteos solo como orientación temática. No menciones cantidades, nombres, datos personales, hábitos concretos ni logros inventados. No des consejos financieros o médicos. Sin atribuciones, culpa ni presión. Devolvé solo la frase.'},{role:'user',content:JSON.stringify({day,activity})}],max_tokens:100,temperature:0.8})});if(!r.ok)return null;return (await r.json()).choices?.[0]?.message?.content
-     }})
+    const loadQuote=async()=>getPushDailyQuote({store,uid,day,personalize:bool(prefs.quotePersonalize),stillAllowed})
     for(const kind of kinds){
      try{
       const quote=kind==='quote'?await loadQuote().catch(()=>fallbackQuote(uid,day)):undefined

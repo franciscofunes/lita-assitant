@@ -1,0 +1,72 @@
+import {NextRequest} from 'next/server'
+import {verifyLtcFirebaseToken} from '@/lib/statementAuth'
+import {isAllowedLtcAdviceOrigin} from '@/lib/ltcAdvice'
+import {getProviderAttemptOrder,resolveProviderAuthToken} from '@/lib/aiProviders'
+import {parseChallengeRequest,modelText,systemPrompt,Challenge} from '@/lib/habitChallenges'
+export const runtime='nodejs'
+export const dynamic='force-dynamic'
+export const maxDuration=30
+const hits=new Map<string,number[]>()
+const pending=new Set<string>()
+const headers=(origin:string)=>({'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type','Cache-Control':'private, no-store',Vary:'Origin','X-Content-Type-Options':'nosniff'})
+const json=(origin:string,status:number,body:object)=>new Response(JSON.stringify(body),{status,headers:{...headers(origin),'Content-Type':'application/json'}})
+export async function OPTIONS(req:NextRequest){
+ const origin=req.headers.get('origin')||''
+ return isAllowedLtcAdviceOrigin(origin)?new Response(null,{status:204,headers:headers(origin)}):new Response(null,{status:403})
+}
+type FireDoc={fields:Record<string,{stringValue:string}>,updateTime:string}
+const decode=(doc:FireDoc)=>Object.fromEntries(Object.entries(doc.fields||{}).map(([k,v])=>[k,v.stringValue])) as unknown as Challenge
+const encode=(data:Challenge)=>({fields:Object.fromEntries(Object.entries(data).map(([key,value])=>[key,{stringValue:value}]))})
+export async function POST(req:NextRequest){
+ const origin=req.headers.get('origin')||''
+ if(!isAllowedLtcAdviceOrigin(origin))return new Response(null,{status:403})
+ const authorization=req.headers.get('authorization')
+ let uid:string
+ try{uid=await verifyLtcFirebaseToken(authorization)}catch{return json(origin,401,{error:'Sesión inválida.'})}
+ let input:ReturnType<typeof parseChallengeRequest>
+ try{
+  if(Number(req.headers.get('content-length')||0)>12000)throw Error()
+  const raw=await req.text();if(new TextEncoder().encode(raw).byteLength>12000)throw Error()
+  input=parseChallengeRequest(JSON.parse(raw))
+ }catch{return json(origin,400,{error:'Solicitud inválida.'})}
+ const now=Date.now(),recent=(hits.get(uid)||[]).filter(t=>now-t<60000)
+ if(hits.size>=500)for(const [key,times] of Array.from(hits.entries())){if(!times.some(t=>now-t<60000))hits.delete(key)}
+ if(recent.length>=8||(hits.size>=500&&!hits.has(uid)))return json(origin,429,{error:'Demasiadas consultas. Intentá más tarde.'})
+ hits.set(uid,[...recent,now])
+ const key=uid+':'+input.habitId+':'+input.period
+ if(pending.has(key))return json(origin,409,{error:'Ya hay una consulta en curso.'})
+ pending.add(key)
+ try{
+  const project=(process.env.FIREBASE_PROJECT_ID||process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID||'').trim().replace(/^["']([a-z0-9-]{5,100})["']$/,'$1')
+  const url='https://firestore.googleapis.com/v1/projects/'+project+'/databases/(default)/documents/users/'+encodeURIComponent(uid)+'/plannerHabitChallenges/'+encodeURIComponent(input.habitId)+'/entries/'+input.frequency+'-'+input.period
+  const request=(method:string,suffix='',body?:object)=>fetch(url+suffix,{method,headers:{Authorization:authorization!,'Content-Type':'application/json'},cache:'no-store',signal:AbortSignal.timeout(4500),...(body?{body:JSON.stringify(body)}:{})})
+  const error=(status:number)=>json(origin,status===403?403:status===429?429:502,{error:status===403?'Revisá las reglas de desafíos de Firestore.':status===429?'Firestore alcanzó un límite de cuota.':'No se pudo acceder al desafío.'})
+  const previous=await request('GET')
+  if(!previous.ok&&previous.status!==404)return error(previous.status)
+  const doc=previous.ok?await previous.json() as FireDoc:null
+  const existing=doc?decode(doc):null
+  if(input.action==='open'&&existing)return json(origin,200,{challenge:existing})
+  if(input.action==='evaluate'&&!existing)return json(origin,409,{error:'Primero generá la pregunta.'})
+  if(existing?.feedback)return json(origin,200,{challenge:existing})
+  const context=existing?{title:existing.title,mode:existing.mode,question:existing.question,answer:input.answer}:{title:input.title,mode:input.mode}
+  let generated=''
+  for(const provider of getProviderAttemptOrder().slice(0,1)){
+   try{
+    const token=await resolveProviderAuthToken(provider);if(!token)continue
+    const result=await fetch(provider.baseUrl+'/chat/completions',{method:'POST',headers:{...provider.headers,Authorization:'Bearer '+token,'Content-Type':'application/json'},signal:AbortSignal.timeout(9000),body:JSON.stringify({model:provider.model,messages:[{role:'system',content:systemPrompt(input.action)},{role:'user',content:JSON.stringify(context)}],max_tokens:450,temperature:0.35})})
+    if(!result.ok)continue
+    const data=await result.json();generated=modelText(data.choices?.[0]?.message?.content,input.action==='open'?'question':'feedback')
+   }catch{/* never invent a model evaluation */}
+  }
+  if(!generated)return json(origin,503,{error:'Lita no está disponible. Tu hábito sigue completado.'})
+  const challenge:Challenge=existing?{...existing,answer:input.answer,feedback:generated}:{habitId:input.habitId,period:input.period,day:input.day,title:input.title,mode:input.mode,frequency:input.frequency,question:generated,answer:'',feedback:''}
+  const write=await request('PATCH',doc?'?currentDocument.updateTime='+encodeURIComponent(doc.updateTime):'?currentDocument.exists=false',encode(challenge))
+  if(write.status===409||write.status===412||write.status===400){
+   const winner=await request('GET')
+   if(winner.ok){const saved=decode(await winner.json());if(input.action==='open'||saved.feedback)return json(origin,200,{challenge:saved})}
+  }
+  if(!write.ok)return error(write.status)
+  return json(origin,200,{challenge})
+ }catch{return json(origin,503,{error:'No se pudo completar el desafío. Intentá más tarde.'})}
+ finally{pending.delete(key)}
+}

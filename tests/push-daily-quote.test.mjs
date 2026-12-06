@@ -1,26 +1,34 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {getPushDailyQuote,safePushQuote} from '../src/lib/pushDailyQuote.ts'
-const day='2026-12-05',phrase='Cada pequeño paso también construye tu camino.'
+import {recommendedQuote} from '../src/lib/quoteCatalog.ts'
+const day='2026-12-05',pref='users/a/plannerQuotePreferences/favorites',path='users/a/plannerQuotes/'+day
 function fixture(){
- const docs=new Map();let generated=0,reads=0
- const store={get:async path=>docs.get(path)||null,put:async(path,fields,previous)=>{if((docs.get(path)||null)!==previous)return false;docs.set(path,{fields});return true}}
- const opts={store,uid:'a',day,personalize:true,context:async()=>{reads++;return {}},generate:async()=>{generated++;return phrase},stillAllowed:async()=>true}
- return {opts,docs,counts:()=>[reads,generated]}
+ const docs=new Map();let reads=0
+ docs.set(pref,{fields:{ids:{arrayValue:{values:[{stringValue:'robinson-economics'}]}}}})
+ const store={get:async path=>{reads++;return docs.get(path)||null},put:async(path,fields,previous)=>{if((docs.get(path)||null)!==previous)return false;docs.set(path,{fields});return true}}
+ const opts={store,uid:'a',day,personalize:true,stillAllowed:async()=>true}
+ return {opts,docs,reads:()=>reads}
 }
-test('nonpersonalized delivery never reads activity or generates a quote',async()=>{
- const {opts,docs,counts}=fixture();const result=await getPushDailyQuote({...opts,personalize:false})
- assert.ok(safePushQuote(result));assert.deepEqual(counts(),[0,0]);assert.equal(docs.size,0)
+test('nonpersonalized delivery never reads favorites',async()=>{
+ const {opts,docs,reads}=fixture()
+ assert.equal(await getPushDailyQuote({...opts,personalize:false}),recommendedQuote(day,'a').text)
+ assert.equal(reads(),0);assert.equal(docs.has(path),false)
 })
-test('reservation reuses existing daily quote and bounds concurrent model calls',async()=>{
- const {opts,counts,docs}=fixture()
- await Promise.all([getPushDailyQuote(opts),getPushDailyQuote(opts)])
- assert.deepEqual(counts(),[1,1]);assert.equal(await getPushDailyQuote(opts),phrase)
- assert.equal(docs.get('users/a/plannerQuotes/'+day).fields.state.stringValue,'ready')
+test('reservation shares a favorite-ranked daily quote and never overwrites it',async()=>{
+ const {opts,docs}=fixture()
+ const expected=recommendedQuote(day,'a',['robinson-economics']).text
+ const results=await Promise.all([getPushDailyQuote(opts),getPushDailyQuote(opts)])
+ assert.deepEqual(results,[expected,expected])
+ assert.equal(docs.get(path).fields.state.stringValue,'ready')
+ docs.set(pref,{fields:{ids:{arrayValue:{values:[{stringValue:'carson-nature'}]}}}})
+ assert.equal(await getPushDailyQuote(opts),expected)
 })
-test('invalid output and revoked consent avoid model output',async()=>{
- const {opts}=fixture()
+test('revoked consent or inaccessible preferences falls back safely',async()=>{
+ const {opts,docs}=fixture()
  assert.equal(safePushQuote('Visita https://example.com'),null)
- assert.ok(safePushQuote(await getPushDailyQuote({...opts,generate:async()=> '123456789012345678901234'})))
- const a=fixture();await getPushDailyQuote({...a.opts,stillAllowed:async()=>false});assert.deepEqual(a.counts(),[0,0])
+ assert.equal(await getPushDailyQuote({...opts,stillAllowed:async()=>false}),recommendedQuote(day,'a').text)
+ assert.equal(docs.has(path),false)
+ const store={...opts.store,get:async key=>{if(key===pref)throw Error('permissions');return opts.store.get(key)}}
+ assert.equal(await getPushDailyQuote({...opts,store}),recommendedQuote(day,'a').text)
 })

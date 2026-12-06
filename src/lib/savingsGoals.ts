@@ -1,11 +1,11 @@
-// Local deterministic response: no goal amounts go to the model.
+// Local deterministic response: no model request is made for this answer.
 export const requestedSavingsGoals = (question: string): boolean =>
  /\b(?:meta|metas|objetivo|objetivos)\b/i.test(question) &&
  /ahorr|financ|mensual|aporte|progreso|cumpl|falt|alcanz|\bmi(?:s)?\b/i.test(question)
 
 const money = (cents: number,currency: string) =>
  new Intl.NumberFormat('es-AR',{style:'currency',currency}).format(cents/100)
-const safeTitle=(value: unknown)=>String(value||'Meta').slice(0,120).replace(/[\r\n]/g,' ').replace(/[^\p{L}\p{N} .,:;()\-]/gu,'').trim()||'Meta'
+const safeTitle=(value: unknown)=>String(value||'Meta').slice(0,120).replace(/[\r\n]/g,' ').replace(/[<>*`_\[\]#]/g,'').trim()||'Meta'
 
 export function formatSavingsGoals(result: Record<string,unknown>|null): string {
  if(!result || result.scope!=='savings-goals'||!Array.isArray(result.goals))return 'No pude consultar tus metas. Verificá que LTC esté actualizado y abrí Lita desde Transacciones con los importes visibles.'

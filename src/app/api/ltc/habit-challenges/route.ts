@@ -2,7 +2,7 @@ import {NextRequest} from 'next/server'
 import {verifyLtcFirebaseToken} from '@/lib/statementAuth'
 import {isAllowedLtcAdviceOrigin} from '@/lib/ltcAdvice'
 import {getProviderAttemptOrder,resolveProviderAuthToken} from '@/lib/aiProviders'
-import {parseChallengeRequest,modelText,systemPrompt,Challenge} from '@/lib/habitChallenges'
+import {parseChallengeRequest,modelText,systemPrompt,Challenge,retrieveHabitHistory} from '@/lib/habitChallenges'
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
 export const maxDuration=30
@@ -49,11 +49,19 @@ export async function POST(req:NextRequest){
   if(input.action==='evaluate'&&!existing)return json(origin,409,{error:'Primero generá la pregunta.'})
   if(existing?.feedback)return json(origin,200,{challenge:existing})
   const context=existing?{title:existing.title,mode:existing.mode,question:existing.question,answer:input.answer}:{title:input.title,mode:input.mode}
+  let history:ReturnType<typeof retrieveHabitHistory>=[]
+  if(input.useHistory){
+   const parent=url.slice(0,url.lastIndexOf('/entries/'))
+   const response=await fetch(parent+':runQuery',{method:'POST',headers:{Authorization:authorization!,'Content-Type':'application/json'},cache:'no-store',signal:AbortSignal.timeout(4500),body:JSON.stringify({structuredQuery:{from:[{collectionId:'entries'}],where:{fieldFilter:{field:{fieldPath:'day'},op:'LESS_THAN',value:{stringValue:input.day}}},orderBy:[{field:{fieldPath:'day'},direction:'DESCENDING'}],limit:24}})})
+   if(!response.ok)return error(response.status)
+   const rows=await response.json() as {document?:FireDoc}[]
+   history=retrieveHabitHistory(rows.filter(row=>row.document).map(row=>decode(row.document!)),input)
+  }
   let generated=''
   for(const provider of getProviderAttemptOrder().slice(0,1)){
    try{
     const token=await resolveProviderAuthToken(provider);if(!token)continue
-    const result=await fetch(provider.baseUrl+'/chat/completions',{method:'POST',headers:{...provider.headers,Authorization:'Bearer '+token,'Content-Type':'application/json'},signal:AbortSignal.timeout(9000),body:JSON.stringify({model:provider.model,messages:[{role:'system',content:systemPrompt(input.action)},{role:'user',content:JSON.stringify(context)}],max_tokens:450,temperature:0.35})})
+    const result=await fetch(provider.baseUrl+'/chat/completions',{method:'POST',headers:{...provider.headers,Authorization:'Bearer '+token,'Content-Type':'application/json'},signal:AbortSignal.timeout(9000),body:JSON.stringify({model:provider.model,messages:[{role:'system',content:systemPrompt(input.action)},{role:'user',content:JSON.stringify({...context,frequency:input.frequency,history})}],max_tokens:450,temperature:0.35})})
     if(!result.ok)continue
     const data=await result.json();generated=modelText(data.choices?.[0]?.message?.content,input.action==='open'?'question':'feedback')
    }catch{/* never invent a model evaluation */}

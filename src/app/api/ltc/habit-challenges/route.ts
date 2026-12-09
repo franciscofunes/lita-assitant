@@ -55,7 +55,7 @@ export async function POST(req:NextRequest){
   if(progress){
    const day=existing?.day||input.day
    // Current local date may differ from UTC by one day. Never award arbitrary historical or future entries.
-   const distance=Math.abs(Date.parse(day+'T12:00:00Z')-Date.now())
+   const distance=Math.abs(Date.parse(input.day+'T12:00:00Z')-Date.now())
    if(!Number.isFinite(distance)||distance>36*3600000)return json(origin,400,{error:'El desafío debe corresponder a un hábito reciente.'})
    const root=url.slice(0,url.indexOf('/plannerHabitChallenges/'))
    const read=(path:string)=>fetch(root+path,{headers:{Authorization:authorization!},cache:'no-store',signal:AbortSignal.timeout(4500)})

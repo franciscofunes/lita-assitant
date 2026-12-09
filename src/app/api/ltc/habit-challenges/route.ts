@@ -2,7 +2,7 @@ import {NextRequest} from 'next/server'
 import {verifyLtcFirebaseToken} from '@/lib/statementAuth'
 import {isAllowedLtcAdviceOrigin} from '@/lib/ltcAdvice'
 import {getProviderAttemptOrder,resolveProviderAuthToken} from '@/lib/aiProviders'
-import {scoreChallenge,judgeInstruction} from '@/lib/habitScoring'
+import {scoreChallenge,judgeInstruction,awardId,needsHabitAwardWriter,readHabitAwardFields} from '@/lib/habitScoring'
 import {habitProgressStore} from '@/lib/habitProgress'
 import {parseChallengeRequest,modelText,systemPrompt,Challenge,retrieveHabitHistory} from '@/lib/habitChallenges'
 export const runtime='nodejs'
@@ -47,22 +47,44 @@ export async function POST(req:NextRequest){
   if(!previous.ok&&previous.status!==404)return error(previous.status)
   const doc=previous.ok?await previous.json() as FireDoc:null
   const existing=doc?decode(doc):null
-  const progress=input.gamify?await habitProgressStore(uid):null
-  const respond=async(challenge:Challenge)=>json(origin,200,{challenge:{...challenge,...(progress&&challenge.feedback?{award:await progress.readAward(challenge)}:{})}})
+  const root=url.slice(0,url.indexOf('/plannerHabitChallenges/'))
+  const read=(path:string)=>fetch(root+path,{headers:{Authorization:authorization!},cache:'no-store',signal:AbortSignal.timeout(4500)})
+  // Existing receipts are owner-readable; reopening a question or saved
+  // feedback must never depend on server service-account availability.
+  const respond=async(challenge:Challenge)=>{
+   if(!input.gamify||!challenge.feedback)return json(origin,200,{challenge})
+   try{
+    const receipt=await read('/plannerHabitAwards/'+awardId(challenge.habitId,challenge.day))
+    if(receipt.status===404)return json(origin,200,{challenge:{...challenge,award:null}})
+    if(receipt.ok){
+     const saved=await receipt.json()
+     return json(origin,200,{challenge:{...challenge,award:readHabitAwardFields(saved.fields,challenge.frequency+'-'+challenge.period)}})
+    }
+    console.warn('[habit-challenges] award read unavailable',receipt.status)
+   }catch{console.warn('[habit-challenges] award read unavailable')}
+   return json(origin,200,{challenge})
+  }
   if(input.action==='open'&&existing)return respond(existing)
   if(input.action==='evaluate'&&!existing)return json(origin,409,{error:'Primero generá la pregunta.'})
   if(existing?.feedback)return respond(existing)
-  if(progress){
+  if(input.gamify){
    const day=existing?.day||input.day
    // Current local date may differ from UTC by one day. Never award arbitrary historical or future entries.
    const distance=Math.abs(Date.parse(input.day+'T12:00:00Z')-Date.now())
    if(!Number.isFinite(distance)||distance>36*3600000)return json(origin,400,{error:'El desafío debe corresponder a un hábito reciente.'})
-   const root=url.slice(0,url.indexOf('/plannerHabitChallenges/'))
-   const read=(path:string)=>fetch(root+path,{headers:{Authorization:authorization!},cache:'no-store',signal:AbortSignal.timeout(4500)})
    const [habit,completion]=await Promise.all([read('/plannerItems/'+input.habitId+'?mask.fieldPaths=type&mask.fieldPaths=title'),read('/plannerDays/'+day+'?mask.fieldPaths=habitIds')])
    if(!habit.ok||!completion.ok)return json(origin,409,{error:'Completá el hábito antes del desafío.'})
    const h=(await habit.json()).fields,d=(await completion.json()).fields
    if(h?.type?.stringValue!=='habit'||h?.title?.stringValue!==(existing?.title||input.title)||!d?.habitIds?.arrayValue?.values?.some((v:{stringValue?:string})=>v.stringValue===input.habitId))return json(origin,409,{error:'Completá el hábito antes del desafío.'})
+  }
+  let progress:Awaited<ReturnType<typeof habitProgressStore>>|null=null
+  if(needsHabitAwardWriter(input,existing)){
+   try{progress=await habitProgressStore(uid)}
+   catch{
+    // No user content, tokens or credential details in logs.
+    console.warn('[habit-challenges] server XP writer unavailable')
+    return json(origin,503,{code:'XP_UNAVAILABLE',error:'El servicio de puntos XP no está configurado o disponible. Tu hábito sigue completado; conservá tu respuesta y reintentá.'})
+   }
   }
   const context=existing?{title:existing.title,mode:existing.mode,question:existing.question,answer:input.answer}:{title:input.title,mode:input.mode}
   let history:ReturnType<typeof retrieveHabitHistory>=[]
@@ -98,6 +120,6 @@ export async function POST(req:NextRequest){
   }
   if(!write.ok)return error(write.status)
   return json(origin,200,{challenge})
- }catch{return json(origin,503,{error:'No se pudo completar el desafío. Intentá más tarde.'})}
+ }catch{console.warn('[habit-challenges] request failed');return json(origin,503,{error:'No se pudo completar el desafío. Intentá más tarde.'})}
  finally{pending.delete(key)}
 }

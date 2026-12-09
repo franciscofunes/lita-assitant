@@ -7,6 +7,7 @@ on:
       - 'src/lib/habitProgress.ts'
       - 'tests/habit-scoring.test.mjs'
       - 'src/app/api/ltc/habit-challenges/**'
+      - 'src/app/api/ltc/habit-progress/**'
       - 'tests/habit-challenges.test.mjs'
       - '.github/workflows/habit-challenges.yml'
 jobs:

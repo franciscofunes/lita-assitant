@@ -31,3 +31,12 @@ export function readHabitAwardFields(fields:unknown,challengeKey:string){
  if(base!==10||!Number.isInteger(bonus)||bonus<0||bonus>10||xp!==base+bonus)return null
  return {xp,base,bonus}
 }
+
+export function publicHabitReceipt(fields:unknown){
+ if(!fields||typeof fields!=='object')return null
+ const f=fields as Record<string,{stringValue?:string,integerValue?:string}>
+ const habitId=f.habitId?.stringValue,day=f.day?.stringValue,key=f.challengeKey?.stringValue
+ if(!habitId||!day||!key||!/^[a-zA-Z0-9_-]{1,128}$/.test(habitId)||!/^\d{4}-\d{2}-\d{2}$/.test(day)||!/^(daily|weekly)-\d{4}-\d{2}-\d{2}$/.test(key))return null
+ const award=readHabitAwardFields(fields,key)
+ return award?{habitId,day,frequency:key.startsWith('weekly-')?'weekly':'daily',...award}:null
+}

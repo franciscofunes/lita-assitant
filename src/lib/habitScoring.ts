@@ -18,3 +18,16 @@ export function awardId(habitId:string,day:string){return habitId+'_'+day}
 export function progressAfter(previous:{xp:number,completed:number,weekly:number},award:Award,frequency:string){
  return {xp:previous.xp+award.xp,completed:previous.completed+1,weekly:previous.weekly+(frequency==='weekly'?1:0)}
 }
+
+// Question generation and reading existing results do not need privileged writes.
+export function needsHabitAwardWriter(input:{gamify:boolean,action:string},existing:{feedback:string}|null){
+ return input.gamify&&input.action==='evaluate'&&!!existing&&!existing.feedback
+}
+export function readHabitAwardFields(fields:unknown,challengeKey:string){
+ if(!fields||typeof fields!=='object')return null
+ const f=fields as Record<string,{stringValue?:string,integerValue?:string}>
+ if(f.challengeKey?.stringValue!==challengeKey)return null
+ const xp=Number(f.xp?.integerValue),base=Number(f.base?.integerValue),bonus=Number(f.bonus?.integerValue)
+ if(base!==10||!Number.isInteger(bonus)||bonus<0||bonus>10||xp!==base+bonus)return null
+ return {xp,base,bonus}
+}

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {scoreChallenge,awardId,progressAfter} from '../src/lib/habitScoring.ts'
+import {scoreChallenge,awardId,progressAfter,needsHabitAwardWriter,readHabitAwardFields} from '../src/lib/habitScoring.ts'
 const raw=(rubric,eligible=true)=>JSON.stringify({feedback:'Bien',eligible,rubric})
 test('base award for participation, bounded quiz bonus',()=>{
  assert.deepEqual(scoreChallenge(raw({relevance:2,clarity:2,application:2}),'quiz','Redis','Explicá una clave'),{xp:20,base:10,bonus:10,rubric:{relevance:2,clarity:2,application:2},version:1})
@@ -14,4 +14,18 @@ test('invalid, sensitive or ineligible scores get base, not invented bonus',()=>
 test('same habit/day award identity ignores frequency; progression counts completed periods',()=>{
  assert.equal(awardId('habit','2026-12-08'),'habit_2026-12-08')
  assert.deepEqual(progressAfter({xp:20,completed:2,weekly:0},scoreChallenge(null,'reflection','Leer','Pregunta'),'weekly'),{xp:30,completed:3,weekly:1})
+})
+
+test('opening new or existing questions and reading feedback never requires the XP writer',()=>{
+ for(const existing of [null,{feedback:''},{feedback:'Guardado'}])assert.equal(needsHabitAwardWriter({gamify:true,action:'open'},existing),false)
+ assert.equal(needsHabitAwardWriter({gamify:true,action:'evaluate'},{feedback:'Guardado'}),false)
+ assert.equal(needsHabitAwardWriter({gamify:true,action:'evaluate'},null),false)
+ assert.equal(needsHabitAwardWriter({gamify:false,action:'evaluate'},{feedback:''}),false)
+ assert.equal(needsHabitAwardWriter({gamify:true,action:'evaluate'},{feedback:''}),true)
+})
+test('owner-readable receipts only expose valid rewards for the matching challenge',()=>{
+ const fields={challengeKey:{stringValue:'daily-2026-12-09'},xp:{integerValue:'15'},base:{integerValue:'10'},bonus:{integerValue:'5'}}
+ assert.deepEqual(readHabitAwardFields(fields,'daily-2026-12-09'),{xp:15,base:10,bonus:5})
+ assert.equal(readHabitAwardFields(fields,'weekly-2026-12-07'),null)
+ assert.equal(readHabitAwardFields({...fields,bonus:{integerValue:'100'}},'daily-2026-12-09'),null)
 })

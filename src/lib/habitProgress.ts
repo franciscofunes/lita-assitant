@@ -11,7 +11,7 @@ export async function habitProgressStore(uid:string){
  const root='projects/'+config.project+'/databases/(default)/documents/'
  const url='https://firestore.googleapis.com/v1/'+root
  const owner='users/'+encodeURIComponent(uid)
- const call=(path:string,init:RequestInit={})=>fetch(url+path,{...init,headers:{Authorization:'Bearer '+access,'Content-Type':'application/json'},cache:'no-store',signal:AbortSignal.timeout(5000)})
+ const call=(path:string,init:RequestInit={})=>fetch((path.startsWith(':')?url.slice(0,-1):url)+path,{...init,headers:{Authorization:'Bearer '+access,'Content-Type':'application/json'},cache:'no-store',signal:AbortSignal.timeout(5000)})
  const get=async(path:string):Promise<Doc|null>=>{const response=await call(path);if(response.status===404)return null;if(!response.ok)throw Error('PROGRESS_STORAGE');return response.json()}
  const summaryPath=owner+'/plannerHabitProgress/summary'
  const receiptPath=(c:Challenge)=>owner+'/plannerHabitAwards/'+awardId(c.habitId,c.day)

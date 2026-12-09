@@ -2,10 +2,12 @@ import {NextRequest} from 'next/server'
 import {verifyLtcFirebaseToken} from '@/lib/statementAuth'
 import {isAllowedLtcAdviceOrigin} from '@/lib/ltcAdvice'
 import {getProviderAttemptOrder,resolveProviderAuthToken} from '@/lib/aiProviders'
+import {scoreChallenge,judgeInstruction} from '@/lib/habitScoring'
+import {habitProgressStore} from '@/lib/habitProgress'
 import {parseChallengeRequest,modelText,systemPrompt,Challenge,retrieveHabitHistory} from '@/lib/habitChallenges'
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
-export const maxDuration=30
+export const maxDuration=60
 const hits=new Map<string,number[]>()
 const pending=new Set<string>()
 const headers=(origin:string)=>({'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type','Cache-Control':'private, no-store',Vary:'Origin','X-Content-Type-Options':'nosniff'})
@@ -45,9 +47,23 @@ export async function POST(req:NextRequest){
   if(!previous.ok&&previous.status!==404)return error(previous.status)
   const doc=previous.ok?await previous.json() as FireDoc:null
   const existing=doc?decode(doc):null
-  if(input.action==='open'&&existing)return json(origin,200,{challenge:existing})
+  const progress=input.gamify?await habitProgressStore(uid):null
+  const respond=async(challenge:Challenge)=>json(origin,200,{challenge:{...challenge,...(progress&&challenge.feedback?{award:await progress.readAward(challenge)}:{})}})
+  if(input.action==='open'&&existing)return respond(existing)
   if(input.action==='evaluate'&&!existing)return json(origin,409,{error:'Primero generá la pregunta.'})
-  if(existing?.feedback)return json(origin,200,{challenge:existing})
+  if(existing?.feedback)return respond(existing)
+  if(progress){
+   const day=existing?.day||input.day
+   // Current local date may differ from UTC by one day. Never award arbitrary historical or future entries.
+   const distance=Math.abs(Date.parse(day+'T12:00:00Z')-Date.now())
+   if(!Number.isFinite(distance)||distance>36*3600000)return json(origin,400,{error:'El desafío debe corresponder a un hábito reciente.'})
+   const root=url.slice(0,url.indexOf('/plannerHabitChallenges/'))
+   const read=(path:string)=>fetch(root+path,{headers:{Authorization:authorization!},cache:'no-store',signal:AbortSignal.timeout(4500)})
+   const [habit,completion]=await Promise.all([read('/plannerItems/'+input.habitId+'?mask.fieldPaths=type&mask.fieldPaths=title'),read('/plannerDays/'+day+'?mask.fieldPaths=habitIds')])
+   if(!habit.ok||!completion.ok)return json(origin,409,{error:'Completá el hábito antes del desafío.'})
+   const h=(await habit.json()).fields,d=(await completion.json()).fields
+   if(h?.type?.stringValue!=='habit'||h?.title?.stringValue!==(existing?.title||input.title)||!d?.habitIds?.arrayValue?.values?.some((v:{stringValue?:string})=>v.stringValue===input.habitId))return json(origin,409,{error:'Completá el hábito antes del desafío.'})
+  }
   const context=existing?{title:existing.title,mode:existing.mode,question:existing.question,answer:input.answer}:{title:input.title,mode:input.mode}
   let history:ReturnType<typeof retrieveHabitHistory>=[]
   if(input.useHistory){
@@ -57,21 +73,28 @@ export async function POST(req:NextRequest){
    const rows=await response.json() as {document?:FireDoc}[]
    history=retrieveHabitHistory(rows.filter(row=>row.document).map(row=>decode(row.document!)),input)
   }
-  let generated=''
+  let generated='',rawEvaluation:unknown
   for(const provider of getProviderAttemptOrder().slice(0,1)){
    try{
     const token=await resolveProviderAuthToken(provider);if(!token)continue
-    const result=await fetch(provider.baseUrl+'/chat/completions',{method:'POST',headers:{...provider.headers,Authorization:'Bearer '+token,'Content-Type':'application/json'},signal:AbortSignal.timeout(9000),body:JSON.stringify({model:provider.model,messages:[{role:'system',content:systemPrompt(input.action)},{role:'user',content:JSON.stringify({...context,frequency:input.frequency,history})}],max_tokens:450,temperature:0.35})})
+    const result=await fetch(provider.baseUrl+'/chat/completions',{method:'POST',headers:{...provider.headers,Authorization:'Bearer '+token,'Content-Type':'application/json'},signal:AbortSignal.timeout(9000),body:JSON.stringify({model:provider.model,messages:[{role:'system',content:systemPrompt(input.action)+(progress&&input.action==='evaluate'&&existing?.mode==='quiz'?' '+judgeInstruction:'')},{role:'user',content:JSON.stringify({...context,frequency:input.frequency,history})}],max_tokens:450,temperature:0.35})})
     if(!result.ok)continue
-    const data=await result.json();generated=modelText(data.choices?.[0]?.message?.content,input.action==='open'?'question':'feedback')
+    const data=await result.json();rawEvaluation=data.choices?.[0]?.message?.content;generated=modelText(rawEvaluation,input.action==='open'?'question':'feedback')
    }catch{/* never invent a model evaluation */}
   }
   if(!generated)return json(origin,503,{error:'Lita no está disponible. Tu hábito sigue completado.'})
   const challenge:Challenge=existing?{...existing,answer:input.answer,feedback:generated}:{habitId:input.habitId,period:input.period,day:input.day,title:input.title,mode:input.mode,frequency:input.frequency,question:generated,answer:'',feedback:''}
+  if(progress&&existing&&doc&&input.action==='evaluate'){
+   const result=await progress.save(challenge,doc.updateTime,scoreChallenge(rawEvaluation,existing.mode,existing.title,existing.question))
+   if(result.saved)return json(origin,200,{challenge:{...challenge,award:result.award}})
+   const winner=await request('GET')
+   if(winner.ok){const saved=decode(await winner.json());if(saved.feedback)return respond(saved)}
+   return json(origin,409,{error:'El desafío cambió. Volvé a abrirlo.'})
+  }
   const write=await request('PATCH',doc?'?currentDocument.updateTime='+encodeURIComponent(doc.updateTime):'?currentDocument.exists=false',encode(challenge))
   if(write.status===409||write.status===412||write.status===400){
    const winner=await request('GET')
-   if(winner.ok){const saved=decode(await winner.json());if(input.action==='open'||saved.feedback)return json(origin,200,{challenge:saved})}
+   if(winner.ok){const saved=decode(await winner.json());if(input.action==='open'||saved.feedback)return respond(saved)}
   }
   if(!write.ok)return error(write.status)
   return json(origin,200,{challenge})

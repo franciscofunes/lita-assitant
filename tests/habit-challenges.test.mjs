@@ -14,3 +14,4 @@ test('history is opt-in and retrieval excludes future, unrelated, unfinished and
  assert.deepEqual(retrieveHabitHistory(rows,parseChallengeRequest(base)).map(r=>r.day),['2026-12-04'])
  assert.equal(retrieveHabitHistory([entry],parseChallengeRequest(base))[0].answer,'Aprendí Redis')
 })
+

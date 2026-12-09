@@ -3,6 +3,9 @@ on:
   pull_request:
     paths:
       - 'src/lib/habitChallenges.ts'
+      - 'src/lib/habitScoring.ts'
+      - 'src/lib/habitProgress.ts'
+      - 'tests/habit-scoring.test.mjs'
       - 'src/app/api/ltc/habit-challenges/**'
       - 'tests/habit-challenges.test.mjs'
       - '.github/workflows/habit-challenges.yml'
@@ -14,5 +17,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: node --test tests/habit-challenges.test.mjs
+      - run: node --test tests/habit-challenges.test.mjs tests/habit-scoring.test.mjs
       - run: npm ci --ignore-scripts --no-audit --no-fund && npm run build

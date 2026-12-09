@@ -11,7 +11,7 @@ export function challengePeriod(day:string,frequency:'daily'|'weekly'){
  if(frequency==='daily')return day
  const date=new Date(day+'T12:00:00Z');date.setUTCDate(date.getUTCDate()-(date.getUTCDay()+6)%7);return date.toISOString().slice(0,10)
 }
-export function parseChallengeRequest(input:unknown): Omit<Challenge,'question'|'feedback'> & {action:'open'|'evaluate',useHistory:boolean} {
+export function parseChallengeRequest(input:unknown): Omit<Challenge,'question'|'feedback'> & {action:'open'|'evaluate',useHistory:boolean,gamify:boolean} {
  if(!input||typeof input!=='object'||Array.isArray(input))throw Error('INVALID_INPUT')
  const b=input as Record<string,unknown>
  if(b.consent!==true||!['open','evaluate'].includes(String(b.action)))throw Error('INVALID_INPUT')
@@ -22,7 +22,7 @@ export function parseChallengeRequest(input:unknown): Omit<Challenge,'question'|
  const mode=b.mode
  if(typeof mode!=='string'||!modes.includes(mode as Mode))throw Error('INVALID_INPUT')
  const day=b.day
- return {useHistory:b.useHistory===true,action:b.action as 'open'|'evaluate',habitId,day,period:challengePeriod(day,frequency),frequency,mode:mode as Mode,title:bounded(b.title,120),answer:b.action==='evaluate'?bounded(b.answer,2000):''}
+ return {gamify:b.gamify===true,useHistory:b.useHistory===true,action:b.action as 'open'|'evaluate',habitId,day,period:challengePeriod(day,frequency),frequency,mode:mode as Mode,title:bounded(b.title,120),answer:b.action==='evaluate'?bounded(b.answer,2000):''}
 }
 export function modelText(raw:unknown,key:'question'|'feedback'){
  if(typeof raw!=='string')throw Error('MODEL_OUTPUT')

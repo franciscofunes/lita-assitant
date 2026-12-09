@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {scoreChallenge,awardId,progressAfter,needsHabitAwardWriter,readHabitAwardFields} from '../src/lib/habitScoring.ts'
+import {scoreChallenge,awardId,progressAfter,needsHabitAwardWriter,readHabitAwardFields,publicHabitReceipt} from '../src/lib/habitScoring.ts'
 const raw=(rubric,eligible=true)=>JSON.stringify({feedback:'Bien',eligible,rubric})
 test('base award for participation, bounded quiz bonus',()=>{
  assert.deepEqual(scoreChallenge(raw({relevance:2,clarity:2,application:2}),'quiz','Redis','Explicá una clave'),{xp:20,base:10,bonus:10,rubric:{relevance:2,clarity:2,application:2},version:1})
@@ -28,4 +28,11 @@ test('owner-readable receipts only expose valid rewards for the matching challen
  assert.deepEqual(readHabitAwardFields(fields,'daily-2026-12-09'),{xp:15,base:10,bonus:5})
  assert.equal(readHabitAwardFields(fields,'weekly-2026-12-07'),null)
  assert.equal(readHabitAwardFields({...fields,bonus:{integerValue:'100'}},'daily-2026-12-09'),null)
+})
+
+test('public award history contains only validated receipt metadata',()=>{
+ const fields={habitId:{stringValue:'learn'},day:{stringValue:'2026-12-09'},challengeKey:{stringValue:'daily-2026-12-09'},xp:{integerValue:'15'},base:{integerValue:'10'},bonus:{integerValue:'5'},rubric:{stringValue:'private'}}
+ assert.deepEqual(publicHabitReceipt(fields),{habitId:'learn',day:'2026-12-09',frequency:'daily',xp:15,base:10,bonus:5})
+ assert.equal(publicHabitReceipt({...fields,habitId:{stringValue:'../other'} }),null)
+ assert.equal(publicHabitReceipt({...fields,xp:{integerValue:'999'} }),null)
 })

@@ -1,5 +1,5 @@
 import {pushConfiguration,pushAccessToken} from './ltcPush'
-import {awardId,progressAfter, type Award} from './habitScoring'
+import {awardId,progressAfter,publicHabitReceipt, type Award} from './habitScoring'
 import type {Challenge} from './habitChallenges'
 type Value={stringValue?:string,integerValue?:string}
 type Doc={fields?:Record<string,Value>,updateTime?:string}
@@ -12,7 +12,7 @@ export async function habitProgressStore(uid:string){
  const url='https://firestore.googleapis.com/v1/'+root
  const owner='users/'+encodeURIComponent(uid)
  const call=(path:string,init:RequestInit={})=>fetch((path.startsWith(':')?url.slice(0,-1):url)+path,{...init,headers:{Authorization:'Bearer '+access,'Content-Type':'application/json'},cache:'no-store',signal:AbortSignal.timeout(5000)})
- const get=async(path:string):Promise<Doc|null>=>{const response=await call(path);if(response.status===404)return null;if(!response.ok)throw Error('PROGRESS_STORAGE');return response.json()}
+ const get=async(path:string):Promise<Doc|null>=>{const response=await call(path);if(response.status===404)return null;if(!response.ok){console.warn('[habit-progress] firestore read status',response.status);throw Error('PROGRESS_STORAGE')}return response.json()}
  const summaryPath=owner+'/plannerHabitProgress/summary'
  const receiptPath=(c:Challenge)=>owner+'/plannerHabitAwards/'+awardId(c.habitId,c.day)
  const challengeKey=(c:Challenge)=>c.frequency+'-'+c.period
@@ -38,14 +38,25 @@ export async function habitProgressStore(uid:string){
     writes.push({update:{name:root+summaryPath,fields:{xp:integer(next.xp),completed:integer(next.completed),weekly:integer(next.weekly)}},currentDocument:summary?{updateTime:summary.updateTime}:{exists:false}})
    }
    const response=await call(':commit',{method:'POST',body:JSON.stringify({writes})})
-   if(response.ok)return {saved:true,award:existing?await readAward(c):{xp:award.xp,base:award.base,bonus:award.bonus}}
+   if(response.ok)return {saved:true,newlyAwarded:!existing,award:existing?await readAward(c):{xp:award.xp,base:award.base,bonus:award.bonus}}
    const error=await response.json().catch(()=>null)
-   if(!['ABORTED','FAILED_PRECONDITION','ALREADY_EXISTS'].includes(error?.error?.status))throw Error('PROGRESS_STORAGE')
+   if(!['ABORTED','FAILED_PRECONDITION','ALREADY_EXISTS'].includes(error?.error?.status)){console.warn('[habit-progress] firestore commit status',response.status);throw Error('PROGRESS_STORAGE')}
    // Another request may have completed the challenge. Never overwrite it.
    const current=await get(challengePath)
-   if(current?.updateTime!==updateTime)return {saved:false,award:null}
+   if(current?.updateTime!==updateTime)return {saved:false,newlyAwarded:false,award:null}
   }
   throw Error('PROGRESS_CONFLICT')
  }
- return {readAward,save}
+ const readProgress=async(includeHistory=false)=>{
+  const summary=await get(summaryPath)
+  const progress={xp:count(summary?.fields?.xp),completed:count(summary?.fields?.completed),weekly:count(summary?.fields?.weekly)}
+  if(!includeHistory)return {progress}
+  const response=await call(owner+':runQuery',{method:'POST',body:JSON.stringify({structuredQuery:{from:[{collectionId:'plannerHabitAwards'}],orderBy:[{field:{fieldPath:'day'},direction:'DESCENDING'}],limit:20,select:{fields:['habitId','day','challengeKey','xp','base','bonus'].map(fieldPath=>({fieldPath}))}}})})
+  if(!response.ok){console.warn('[habit-progress] firestore history status',response.status);throw Error('PROGRESS_STORAGE')}
+  const rows=await response.json() as {document?:Doc}[]
+  const awards=rows.flatMap(row=>{const entry=publicHabitReceipt(row.document?.fields);return entry?[entry]:[]})
+  if(!summary&&awards.length)throw Error('INVALID_PROGRESS')
+  return {progress,awards}
+ }
+ return {readAward,save,readProgress}
 }

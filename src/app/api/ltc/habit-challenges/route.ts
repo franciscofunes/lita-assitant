@@ -62,7 +62,11 @@ export async function POST(req:NextRequest){
     }
     console.warn('[habit-challenges] award read unavailable',receipt.status)
    }catch{console.warn('[habit-challenges] award read unavailable')}
-   return json(origin,200,{challenge})
+   try{
+    const server=await habitProgressStore(uid)
+    return json(origin,200,{challenge:{...challenge,award:await server.readAward(challenge),newlyAwarded:false}})
+   }catch{console.warn('[habit-challenges] server award read unavailable')}
+   return json(origin,200,{challenge,awardStatus:'unavailable'})
   }
   if(input.action==='open'&&existing)return respond(existing)
   if(input.action==='evaluate'&&!existing)return json(origin,409,{error:'Primero generá la pregunta.'})
@@ -108,7 +112,7 @@ export async function POST(req:NextRequest){
   const challenge:Challenge=existing?{...existing,answer:input.answer,feedback:generated}:{habitId:input.habitId,period:input.period,day:input.day,title:input.title,mode:input.mode,frequency:input.frequency,question:generated,answer:'',feedback:''}
   if(progress&&existing&&doc&&input.action==='evaluate'){
    const result=await progress.save(challenge,doc.updateTime,scoreChallenge(rawEvaluation,existing.mode,existing.title,existing.question))
-   if(result.saved)return json(origin,200,{challenge:{...challenge,award:result.award}})
+   if(result.saved)return json(origin,200,{challenge:{...challenge,award:result.award,newlyAwarded:result.newlyAwarded}})
    const winner=await request('GET')
    if(winner.ok){const saved=decode(await winner.json());if(saved.feedback)return respond(saved)}
    return json(origin,409,{error:'El desafío cambió. Volvé a abrirlo.'})

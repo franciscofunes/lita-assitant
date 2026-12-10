@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {hashPushKey,validDeviceId,validPushToken,parsePushPreferences,defaultPushPreferences,testMessage,consumePushRate,publicDevice,deviceFields} from '../src/lib/ltcPush.ts'
+import {hashPushKey,validDeviceId,validPushToken,parsePushPreferences,defaultPushPreferences,testMessage,consumePushRate,publicDevice,deviceFields,classifyPushFailure} from '../src/lib/ltcPush.ts'
 test('device tokens and preferences are bounded; payload has no personal data',()=>{
  const token='a'.repeat(80)
  assert.equal(validPushToken(token),true);assert.equal(validPushToken('https://example.com'),false)
@@ -38,4 +38,13 @@ test('independent preference update preserves owner, token and other fields',asy
  assert.deepEqual(next.uid,initial.uid);assert.deepEqual(next.token,initial.token);assert.deepEqual(next.extra,{stringValue:'keep'});
  assert.equal(next.preferences.mapValue.fields.quotePersonalize.booleanValue,false);
  assert.equal(next.updatedAtMs.integerValue,'2');
+});
+
+test('FCM failures distinguish IAM, disabled API, expired token and web authentication without raw errors',()=>{
+ assert.equal(classifyPushFailure(403,null),'PUSH_IAM_DENIED');
+ assert.equal(classifyPushFailure(403,{error:{details:[{reason:'SERVICE_DISABLED'}]}}),'PUSH_API_DISABLED');
+ assert.equal(classifyPushFailure(404,{error:{details:[{errorCode:'UNREGISTERED'}]}}),'expired');
+ assert.equal(classifyPushFailure(401,{error:{details:[{errorCode:'THIRD_PARTY_AUTH_ERROR'}]}}),'PUSH_WEB_AUTH');
+ assert.equal(classifyPushFailure(403,{error:{details:[{errorCode:'SENDER_ID_MISMATCH'}]}}),'PUSH_SENDER_MISMATCH');
+ assert.equal(classifyPushFailure(500,{error:{message:'private'}}),'PUSH_SEND_FAILED');
 });

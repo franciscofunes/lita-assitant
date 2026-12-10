@@ -75,6 +75,9 @@ export async function consumePushRate(store:Store,uid:string,isTest:boolean,now=
 export function deviceFields(uid:string,token:string,prefs:ReturnType<typeof parsePushPreferences>,now=Date.now()){
  return {uid:sv(uid),token:sv(token),updatedAtMs:iv(now),preferences:{mapValue:{fields:Object.fromEntries(Object.entries(prefs).map(([k,v])=>[k,bv(v)]))}}}
 }
+export function updateDevicePreferences(doc:Document,prefs:ReturnType<typeof parsePushPreferences>,now=Date.now()){
+ return {...doc.fields,updatedAtMs:iv(now),preferences:{mapValue:{fields:Object.fromEntries(Object.entries(prefs).map(([k,v])=>[k,bv(v)]))}}}
+}
 export function publicDevice(doc:Document){
  const f=doc.fields||{},prefs=f.preferences?.mapValue?.fields||{}
  return {enabled:true,preferences:Object.fromEntries(Object.keys(defaultPushPreferences).map(k=>[k,prefs[k]?.booleanValue===true]))}

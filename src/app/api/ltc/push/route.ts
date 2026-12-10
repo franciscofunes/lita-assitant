@@ -58,11 +58,28 @@ export async function POST(req:NextRequest){
    if(!await consumePushRate(store,uid,true))return json(origin,429,{error:'Máximo tres pruebas por hora.'})
    const token=existing.fields?.token?.stringValue
    if(!validPushToken(token))return json(origin,409,{error:'Suscripción inválida.'})
+   console.info('[ltc-push] test requested')
    const result=await sendPushTest(config.project,access,token)
    if(result==='expired'){
      await store.remove(path,existing)
      return json(origin,410,{error:'La suscripción venció. Volvé a activarla.'})
    }
+   console.info('[ltc-push] test accepted by FCM')
    return json(origin,200,{accepted:true})
- }catch{return json(origin,502,{error:'No se pudo procesar la notificación.'})}
+ }catch(error){
+   const code=error instanceof Error?error.message:''
+   const failures:Record<string,string>={
+    PUSH_IAM_DENIED:'La cuenta de servicio de Lita no tiene permiso para enviar mensajes FCM. Revisá Firebase Cloud Messaging API Admin.',
+    PUSH_API_DISABLED:'La API de Firebase Cloud Messaging no está habilitada en Google Cloud.',
+    PUSH_WEB_AUTH:'Firebase no pudo autenticar el envío web. Revisá la configuración VAPID.',
+    PUSH_SENDER_MISMATCH:'La suscripción pertenece a otro proyecto de Firebase. Desactivá y volvé a activar este dispositivo.',
+    PUSH_RATE_LIMIT:'Firebase limitó temporalmente los envíos. Reintentá más tarde.',
+    PUSH_SEND_FAILED:'Firebase rechazó la notificación de prueba.',
+    PUSH_AUTH_UNAVAILABLE:'Lita no pudo autenticarse con Firebase.',
+    PUSH_STORAGE:'No se pudo consultar o guardar la suscripción en Firebase.'
+   }
+   const known=Object.prototype.hasOwnProperty.call(failures,code)
+   console.warn('[ltc-push] request failed',body.action,known?code:'UNKNOWN')
+   return json(origin,502,{code:known?code:'PUSH_UNAVAILABLE',error:known?failures[code]:'No se pudo procesar la notificación.'})
+ }
 }

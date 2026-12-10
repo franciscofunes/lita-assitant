@@ -12,3 +12,6 @@ Default schedule hourly at minute 07, two devices per invocation; not a precise 
 
 ## Independent device preferences
 Authenticated `preferences` action accepts deviceId and the complete preferences object. Existing owner check, rate limit and conditional write apply; no token rotation, permission prompt, or new subscription. Existing fields are preserved. Local unregistered browser preferences are stored by LTC only. No new Firestore rules. FCM delivery requires Firebase Cloud Messaging permissions and valid VAPID configuration.
+
+## Test diagnostics
+An accepted FCM request is not proof of delivery. Test requests and safe outcomes are logged without token, UID or payload. Known FCM errors return actionable IAM/API/VAPID/expired-subscription messages. The sending account needs roles/firebasecloudmessaging.admin in the target project in addition to roles/datastore.user; enable the FCM HTTP v1 API. IAM changes do not require regenerating the existing JSON. No new Firestore rules.

@@ -82,10 +82,23 @@ export function publicDevice(doc:Document){
  const f=doc.fields||{},prefs=f.preferences?.mapValue?.fields||{}
  return {enabled:true,preferences:Object.fromEntries(Object.keys(defaultPushPreferences).map(k=>[k,prefs[k]?.booleanValue===true]))}
 }
+// Classify only known status codes; never log raw FCM bodies or tokens.
+export function classifyPushFailure(status:number,body:unknown){
+ const details=(body as {error?:{details?:{errorCode?:string,reason?:string}[]}}|null)?.error?.details
+ const codes=Array.isArray(details)?details.map(d=>d?.errorCode||d?.reason):[]
+ if(codes.includes('UNREGISTERED'))return 'expired'
+ if(codes.includes('SERVICE_DISABLED'))return 'PUSH_API_DISABLED'
+ if(codes.includes('THIRD_PARTY_AUTH_ERROR'))return 'PUSH_WEB_AUTH'
+ if(codes.includes('SENDER_ID_MISMATCH'))return 'PUSH_SENDER_MISMATCH'
+ if(status===403)return 'PUSH_IAM_DENIED'
+ if(status===429)return 'PUSH_RATE_LIMIT'
+ return 'PUSH_SEND_FAILED'
+}
 export async function sendPushTest(project:string,access:string,token:string){
  const r=await fetch('https://fcm.googleapis.com/v1/projects/'+project+'/messages:send',{method:'POST',headers:{Authorization:'Bearer '+access,'Content-Type':'application/json'},body:JSON.stringify(testMessage(token)),cache:'no-store',signal:AbortSignal.timeout(6000)})
  if(r.ok)return 'accepted'
  const body=await r.json().catch(()=>null)
- if(body?.error?.details?.some((d:any)=>d?.errorCode==='UNREGISTERED'))return 'expired'
- throw Error('PUSH_SEND_FAILED')
+ const reason=classifyPushFailure(r.status,body)
+ if(reason==='expired')return 'expired'
+ throw Error(reason)
 }

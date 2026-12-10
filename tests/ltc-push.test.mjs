@@ -29,3 +29,13 @@ test('old device settings never opt into background AI; explicit consent require
  assert.equal(parsePushPreferences({...old,quote:false,quotePersonalize:true}).quotePersonalize,false)
  assert.throws(()=>parsePushPreferences({...old,quotePersonalize:'yes'}))
 })
+
+// Preference updates preserve the registration and do not rotate the FCM token.
+test('independent preference update preserves owner, token and other fields',async()=>{
+ const {updateDevicePreferences,parsePushPreferences,deviceFields}=await import('../src/lib/ltcPush.ts');
+ const initial=deviceFields('owner','token',parsePushPreferences({tasks:true,habits:true,finance:true,quote:true,quotePersonalize:true}),1);
+ const next=updateDevicePreferences({fields:{...initial,extra:{stringValue:'keep'}}},parsePushPreferences({tasks:false,habits:true,finance:true,quote:false,quotePersonalize:true}),2);
+ assert.deepEqual(next.uid,initial.uid);assert.deepEqual(next.token,initial.token);assert.deepEqual(next.extra,{stringValue:'keep'});
+ assert.equal(next.preferences.mapValue.fields.quotePersonalize.booleanValue,false);
+ assert.equal(next.updatedAtMs.integerValue,'2');
+});

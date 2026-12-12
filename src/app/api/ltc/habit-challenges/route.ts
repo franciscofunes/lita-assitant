@@ -4,7 +4,7 @@ import {isAllowedLtcAdviceOrigin} from '@/lib/ltcAdvice'
 import {getProviderAttemptOrder,resolveProviderAuthToken} from '@/lib/aiProviders'
 import {scoreChallenge,judgeInstruction,awardId,needsHabitAwardWriter,readHabitAwardFields,isSensitiveHabitTopic} from '@/lib/habitScoring'
 import {habitProgressStore} from '@/lib/habitProgress'
-import {parseChallengeRequest,modelText,systemPrompt,Challenge,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,learningProfileInstruction,noveltyReviewPrompt,parseNoveltyReview,knowledgeEvidence,knowledgeReviewPrompt,buildKnowledgeReview,knowledgeReviewInstruction,selectSpacedReview,spacedReviewInstruction} from '@/lib/habitChallenges'
+import {parseChallengeRequest,modelText,systemPrompt,Challenge,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,learningProfileInstruction,noveltyReviewPrompt,parseNoveltyReview,knowledgeEvidence,knowledgeReviewPrompt,buildKnowledgeReview,knowledgeReviewInstruction,selectSpacedReview,spacedReviewInstruction,extractPersistentKnowledge,persistentKnowledgeReview,mergeKnowledgeReviews,persistentKnowledgeInstruction} from '@/lib/habitChallenges'
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
 export const maxDuration=60
@@ -95,6 +95,7 @@ export async function POST(req:NextRequest){
   let recentOutputs:string[]=[]
   let learningProfile:ReturnType<typeof buildHabitLearningProfile>|undefined
   let evidence:ReturnType<typeof knowledgeEvidence>=[]
+  let durableReview:ReturnType<typeof persistentKnowledgeReview>=[]
   if(input.useHistory){
    const educationalOpen=input.action==='open'&&context.mode==='quiz'&&!isSensitiveHabitTopic(context.title)
    const parent=url.slice(0,url.lastIndexOf('/entries/'))
@@ -105,7 +106,15 @@ export async function POST(req:NextRequest){
    history=retrieveHabitHistory(entries.slice(0,24),input)
    recentOutputs=recentChallengeOutputs(entries.slice(0,24),input,input.action)
    learningProfile=buildHabitLearningProfile(entries.slice(0,24),input,context.mode)
-   if(educationalOpen)evidence=knowledgeEvidence(entries,input,isSensitiveHabitTopic)
+   if(educationalOpen){
+    evidence=knowledgeEvidence(entries,input,isSensitiveHabitTopic)
+    // Ordered field excludes legacy entries without a server-written observation.
+    // Optional history read uses only the authenticated owner's token.
+    try{
+     const response=await fetch(parent+':runQuery',{method:'POST',headers:{Authorization:authorization!,'Content-Type':'application/json'},cache:'no-store',signal:AbortSignal.timeout(3500),body:JSON.stringify({structuredQuery:{from:[{collectionId:'entries'}],where:{fieldFilter:{field:{fieldPath:'knowledgeDay'},op:'LESS_THAN',value:{stringValue:input.day}}},orderBy:[{field:{fieldPath:'knowledgeDay'},direction:'DESCENDING'}],limit:128}})})
+     if(response.ok){const rows=await response.json() as {document?:FireDoc}[];durableReview=persistentKnowledgeReview(rows.filter(row=>row.document).map(row=>decode(row.document!)),input,isSensitiveHabitTopic)}
+    }catch{/* fallback to existing sampled review */}
+   }
   }
   let generated='',rawEvaluation:unknown
   let repeated=false
@@ -116,7 +125,8 @@ export async function POST(req:NextRequest){
    history:history.map(({day,question,answer})=>({day,question,answer})),recentOutputs,
    ...(learningProfile?{learningProfile}:{}),
    ...(input.action==='open'?{suggestedAngle:suggestedChallengeAngle(input.period,input.frequency,input.mode)}:{})}
-  const prompt=systemPrompt(input.action)+(learningProfile?' '+learningProfileInstruction:'')+(progress&&input.action==='evaluate'&&existing?.mode==='quiz'?' '+judgeInstruction:'')
+  const recordKnowledge=!!(progress&&input.useHistory&&input.action==='evaluate'&&existing?.mode==='quiz'&&!isSensitiveHabitTopic(existing.title+' '+existing.question+' '+input.answer))
+  const prompt=systemPrompt(input.action)+(learningProfile?' '+learningProfileInstruction:'')+(progress&&input.action==='evaluate'&&existing?.mode==='quiz'?' '+judgeInstruction:'')+(recordKnowledge?' '+persistentKnowledgeInstruction:'')
   for(const provider of getProviderAttemptOrder().slice(0,1)){
    try{
     const token=await resolveProviderAuthToken(provider);if(!token)continue
@@ -129,13 +139,15 @@ export async function POST(req:NextRequest){
       if(result.ok){const data=await result.json();knowledgeReview=buildKnowledgeReview(data.choices?.[0]?.message?.content,evidence).filter(item=>!isSensitiveHabitTopic(item.concept))}
      }catch{/* optional formative review; preserve normal challenge generation */}
     }
+    knowledgeReview=mergeKnowledgeReviews(durableReview,knowledgeReview)
     const spacedReview=selectSpacedReview(knowledgeReview,input.day)
+    knowledgeReview=knowledgeReview.slice(0,8)
     let rejectedOutput=''
     // One bounded retry for repeated or malformed output. Only the accepted
     // response may be persisted or scored; never award XP for a rejected draft.
     for(let attempt=0;attempt<2;attempt++){
      try{
-      const result=await fetch(provider.baseUrl+'/chat/completions',{method:'POST',headers:{...provider.headers,Authorization:'Bearer '+token,'Content-Type':'application/json'},signal:AbortSignal.timeout(9000),body:JSON.stringify({model:provider.model,messages:[{role:'system',content:prompt+(knowledgeReview.length?' '+knowledgeReviewInstruction:'')+(spacedReview?' '+spacedReviewInstruction:'')+(attempt?' Intento de corrección: devolvé JSON válido, cambiá el enfoque de fondo, no parafrasees los ejemplos rechazados y fundamentá la respuesta en la información actual.':'')},{role:'user',content:JSON.stringify({...modelContext,...(knowledgeReview.length?{knowledgeReview}:{}),...(spacedReview?{spacedReview}:{}),...(rejectedOutput?{rejectedOutput}:{})})}],max_tokens:450,temperature:input.action==='open'?0.7:0.5})})
+      const result=await fetch(provider.baseUrl+'/chat/completions',{method:'POST',headers:{...provider.headers,Authorization:'Bearer '+token,'Content-Type':'application/json'},signal:AbortSignal.timeout(9000),body:JSON.stringify({model:provider.model,messages:[{role:'system',content:prompt+(knowledgeReview.length?' '+knowledgeReviewInstruction:'')+(spacedReview?' '+spacedReviewInstruction:'')+(attempt?' Intento de corrección: devolvé JSON válido, cambiá el enfoque de fondo, no parafrasees los ejemplos rechazados y fundamentá la respuesta en la información actual.':'')},{role:'user',content:JSON.stringify({...modelContext,...(knowledgeReview.length?{knowledgeReview}:{}),...(spacedReview?{spacedReview}:{}),...(rejectedOutput?{rejectedOutput}:{})})}],max_tokens:recordKnowledge?650:450,temperature:input.action==='open'?0.7:0.5})})
       if(!result.ok)break
       const data=await result.json()
       const raw=data.choices?.[0]?.message?.content
@@ -165,7 +177,8 @@ export async function POST(req:NextRequest){
   if(!generated)return json(origin,503,{error:repeated?'Lita no encontró una devolución o pregunta suficientemente distinta. Reintentá; tu hábito sigue completado.':'Lita no está disponible. Tu hábito sigue completado.'})
   const challenge:Challenge=existing?{...existing,answer:input.answer,feedback:generated}:{habitId:input.habitId,period:input.period,day:input.day,title:input.title,mode:input.mode,frequency:input.frequency,question:generated,answer:'',feedback:''}
   if(progress&&existing&&doc&&input.action==='evaluate'){
-   const result=await progress.save(challenge,doc.updateTime,scoreChallenge(rawEvaluation,existing.mode,existing.title,existing.question))
+   const memory=recordKnowledge?extractPersistentKnowledge(rawEvaluation,challenge,isSensitiveHabitTopic):null
+   const result=await progress.save(memory?{...challenge,...memory}:challenge,doc.updateTime,scoreChallenge(rawEvaluation,existing.mode,existing.title,existing.question))
    if(result.saved)return json(origin,200,{challenge:{...challenge,award:result.award,newlyAwarded:result.newlyAwarded}})
    const winner=await request('GET')
    if(winner.ok){const saved=decode(await winner.json());if(saved.feedback)return respond(saved)}

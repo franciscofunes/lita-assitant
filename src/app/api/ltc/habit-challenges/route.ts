@@ -4,7 +4,7 @@ import {isAllowedLtcAdviceOrigin} from '@/lib/ltcAdvice'
 import {getProviderAttemptOrder,resolveProviderAuthToken} from '@/lib/aiProviders'
 import {scoreChallenge,judgeInstruction,awardId,needsHabitAwardWriter,readHabitAwardFields} from '@/lib/habitScoring'
 import {habitProgressStore} from '@/lib/habitProgress'
-import {parseChallengeRequest,modelText,systemPrompt,Challenge,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,learningProfileInstruction} from '@/lib/habitChallenges'
+import {parseChallengeRequest,modelText,systemPrompt,Challenge,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,learningProfileInstruction,noveltyReviewPrompt,parseNoveltyReview} from '@/lib/habitChallenges'
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
 export const maxDuration=60
@@ -129,6 +129,20 @@ export async function POST(req:NextRequest){
       const candidate=modelText(raw,outputKey)
       if(isRepeatedChallengeOutput(candidate,recentOutputs)){
        repeated=true;rejectedOutput=candidate;continue
+      }
+      // Review meaning separately, using the already selected provider and only
+      // consent-scoped previous outputs. A review failure must not block a
+      // useful response: the lexical guard still applies.
+      if(recentOutputs.length){
+       try{
+        const review=await fetch(provider.baseUrl+'/chat/completions',{method:'POST',headers:{...provider.headers,Authorization:'Bearer '+token,'Content-Type':'application/json'},signal:AbortSignal.timeout(5000),body:JSON.stringify({model:provider.model,messages:[{role:'system',content:noveltyReviewPrompt(input.action)},{role:'user',content:JSON.stringify({candidate,previous:recentOutputs,...(input.action==='evaluate'?{question:existing?.question,answer:input.answer}:{})})}],max_tokens:60,temperature:0})})
+        if(review.ok){
+         const reviewed=await review.json()
+         if(parseNoveltyReview(reviewed.choices?.[0]?.message?.content)===true){
+          repeated=true;rejectedOutput=candidate;continue
+         }
+        }
+       }catch{/* optional reviewer failed; lexical guard remains active */}
       }
       generated=candidate;rawEvaluation=raw;break
      }catch{/* malformed or timed-out draft: one bounded retry */}

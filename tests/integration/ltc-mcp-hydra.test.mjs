@@ -60,7 +60,7 @@ async function exchange(code,verifier){
   grant_type:'authorization_code',client_id:clientId,code,redirect_uri:callback,code_verifier:verifier
  })})
 }
-async function authorize(cfg,owner,requested){
+async function authorize(cfg,owner,requested,{wrongVerifier=false}={}){
  const consent=makeConsent(owner,clientId,requested,cfg.config,now())
  const verifier=rand(),state=rand(),challenge=createHash('sha256').update(verifier).digest('base64url')
  const start=new URL(publicOrigin+'/oauth2/auth')
@@ -90,15 +90,16 @@ async function authorize(cfg,owner,requested){
  ensure(done.searchParams.get('state')===state,'OAuth state mismatch')
  const code=done.searchParams.get('code')
  ensure(code,'Missing authorization code')
+ if(wrongVerifier){
+  const rejected=await exchange(code,rand())
+  ensure(!rejected.ok,'Wrong PKCE verifier was accepted')
+  await rejected.body?.cancel()
+  return null
+ }
  const result=await requireJson(await exchange(code,verifier),'Token exchange')
  ensure(typeof result.access_token==='string','Missing access token')
  assert.equal(result.refresh_token,undefined)
- const replay=await exchange(code,verifier)
- ensure(!replay.ok,'Authorization code replay was accepted')
- await replay.body?.cancel()
- // Obtain a separate real code for the PKCE-negative test in a later run;
- // replay above does not prove rejection of a wrong verifier.
- return {consent,token:result.access_token}
+ return {consent,token:result.access_token,code,verifier}
 }
 const fields=(owner)=>({
  currency:{stringValue:'USD'},category:{stringValue:'Cuenta remunerada'},balance:{integerValue:owner==='fixture-a'?'1000':'2000'},
@@ -112,6 +113,7 @@ test('real Hydra code flow, two synthetic owners, token introspection, masked re
   allowedClientIds:[clientId],project:'fixture-only',allowedOrigins:[],provider:'ory',oryIntrospectionToken:'fixture-not-a-secret'}
  const cfg={config,adminOrigin,adminToken:'fixture-not-a-secret',ltcOrigin:reviewOrigin}
  await register()
+ await authorize(cfg,'fixture-pkce',['portfolio:read'],{wrongVerifier:true})
  const a=await authorize(cfg,'fixture-a',['portfolio:read','portfolio:amounts'])
  const b=await authorize(cfg,'fixture-b',['portfolio:read','portfolio:names'])
  const ga=await introspect('Bearer '+a.token,config,fetchLocal)
@@ -150,4 +152,8 @@ test('real Hydra code flow, two synthetic owners, token introspection, masked re
  await revoke.body?.cancel()
  assert.equal(await introspect('Bearer '+a.token,config,fetchLocal),null)
  ensure((await introspect('Bearer '+b.token,config,fetchLocal))?.uid==='fixture-b','Revocation affected unrelated owner')
+ // Replay can also revoke tokens associated with the reused code, so test last.
+ const replay=await exchange(b.code,b.verifier)
+ ensure(!replay.ok,'Authorization code replay was accepted')
+ await replay.body?.cancel()
 })

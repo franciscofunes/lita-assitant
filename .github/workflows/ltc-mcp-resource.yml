@@ -1,0 +1,23 @@
+name: LTC MCP resource checks
+on:
+  pull_request:
+    paths:
+      - 'src/lib/ltcMcpResource.ts'
+      - 'src/app/api/ltc/mcp/**'
+      - 'src/app/.well-known/oauth-protected-resource/**'
+      - 'tests/ltc-mcp-resource.test.mjs'
+      - '.github/workflows/ltc-mcp-resource.yml'
+      - 'docs/ltc-mcp-remote.md'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: node --test tests/ltc-mcp-resource.test.mjs
+      - run: npm ci --ignore-scripts --no-audit --no-fund && npm run build

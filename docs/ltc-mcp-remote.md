@@ -1,0 +1,31 @@
+# LTC remote MCP resource server — phase 6.2a (disabled preview)
+
+This PR implements the resource-server half only. It does not implement the OAuth authorization server, browser consent/account linking, token issuance/refresh, dynamic client registration or a connected ChatGPT app. **Keep LTC_MCP_ENABLED=false** until the prerequisites and end-to-end security checklist below are completed. Phase 6.1 in LTC is a separate local JSON snapshot bridge; this endpoint reads current registered positions, not market quotes.
+
+## Architecture and scope
+
+A compatible server-side MCP client presents an OAuth access token to POST /api/ltc/mcp. Lita introspects it at the configured issuer on every request (no positive grant cache), checks active status, exact issuer and resource audience, allowlisted client_id, expiry at most 15 minutes ahead, optional nbf, mandatory portfolio:read and a trusted firebase_uid mapping. The issuer must own that mapping and enforce consent and revocation; never populate it from client-supplied claims or mutable profile attributes. A revoked grant is rejected on subsequent requests after the issuer reports it inactive; an already in-flight read is not cancelled.
+
+Only two tools are exposed:
+- portfolio_summary: registered position counts and known balances by currency.
+- portfolio_positions: up to 20 records per tool response, optional native currency and offset.
+
+The database adapter uses a dedicated read-only service account and a fixed owner path users/{verified firebase_uid}/portfolioPositions. Firestore field masks and a second output allowlist omit internal document IDs, bank identifiers, notes, links and instructions. portfolio:amounts and portfolio:names are independent opt-in scopes. Currency, rates, dates and other selected product metadata may remain visible without names or amounts and are not anonymous. No account mutation, transactions, arbitrary collection queries, snapshot history, cross-currency aggregation, calculated historical returns or scenario tools are exposed yet.
+
+The preview supports the initialization-based MCP Streamable HTTP family (2025-11-25, 2025-06-18, 2025-03-26), using JSON POST responses without a server session or SSE. GET and DELETE are not supported. The 2026-07-28 stateless protocol is **not implemented** in this preview. An OAuth resource metadata document is available at /.well-known/oauth-protected-resource/api/ltc/mcp only when enabled and configured. Unauthorized requests return HTTP 401 with a resource metadata challenge. Exact resource host/path and configured origins are checked; browser CORS is not enabled on the tool endpoint. No token is accepted in a query parameter. All financial responses use no-store. A 64 KiB request limit, bounded introspection and Firestore reads, 200-position ceiling, 20-position page size and 10 tool reads/minute per warm instance protect the preview; the last limit is NOT distributed. Larger portfolios fail closed instead of silently reporting partial totals.
+
+## Prerequisites before enabling
+
+1. Select and configure a standards-compliant OAuth issuer and account-linking flow. Use authorization code + PKCE S256, exact registered redirect URIs, resource binding and an explicit consent screen with separate amounts/names permissions. The issuer must implement OAuth metadata, token endpoint, revocation and RFC 7662 introspection returning the claims above. The introspection endpoint must share the configured issuer origin. Provision a confidential resource-server introspection client and a separate explicit allowlist of MCP clients. The resource server authenticates its introspection requests with HTTP Basic. No Firebase ID or refresh token should be handed to a third-party MCP client.
+2. Provision a dedicated read-only Google service account. Use only the minimum IAM permissions needed for document listing/reading (evaluate a custom role or Cloud Datastore Viewer). Firestore IAM is project-wide and bypasses Firestore Security Rules; the fixed application path is therefore a critical authorization boundary, not a replacement for a security review. Do not reuse the existing push service account. Store its JSON key only as a server secret, rotate it, and prefer workload identity federation in a later iteration.
+3. Configure the server-only variables listed in .env.example. Never expose them through NEXT_PUBLIC_ or the LTC frontend. Validate the Vercel request URL/origin in staging. Add durable gateway quotas for invalid token attempts and authenticated per-grant requests, and review provider logging/retention. Do not log raw bearer tokens, UID, request bodies or financial tool results.
+4. Validate with two separate test Firebase users and a real OAuth issuer/client: missing token, revoked token, expired token, wrong audience/issuer/client, forged account link, missing amounts/names scopes, attempted UID/path override, unexpected origin, token rotation and no write IAM permissions. Verify client interoperability with an MCP inspector and the intended client protocol version. Do not test with a real user's investment records.
+5. Keep the feature disabled in production until all of the above passes. Enable only in a controlled staging deployment first. Revocation prevents future reads, not deletion of data already received by an AI provider.
+
+Run `node --test tests/ltc-mcp-resource.test.mjs` and `npm run build`. Unit tests mock introspection and Firestore; these do not prove actual OAuth or cross-account isolation in production.
+
+References: [MCP authorization 2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization), [2026-07-28 release](https://blog.modelcontextprotocol.io/posts/2026-07-28/), [RFC 7662](https://www.rfc-editor.org/rfc/rfc7662), [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728).
+
+## Follow-up phase 6.2b
+
+Implement issuer/account linking and user consent + revocation UI in LTC, configure real client registration, add distributed limits and staging end-to-end authorization tests. Then extend the resource tools with separately authorized historical and analytics fields, using the shared LTC calculation contract rather than inventing returns. Modern 2026-07-28 transport support and hosted client onboarding remain follow-ups.

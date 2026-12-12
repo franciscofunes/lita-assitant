@@ -2,8 +2,8 @@ import {createSign} from 'node:crypto'
 
 export const SCOPES=['portfolio:read','portfolio:amounts','portfolio:names'] as const
 export type Scope=typeof SCOPES[number]
-export type Config={resource:string,issuer:string,introspection:string,clientId:string,clientSecret:string,allowedClientIds:string[],project:string,allowedOrigins:string[]}
-export type Grant={uid:string,scopes:Scope[],clientId:string,issuedAt:number}
+export type Config={resource:string,issuer:string,introspection:string,clientId:string,clientSecret:string,allowedClientIds:string[],project:string,allowedOrigins:string[],provider?:'ory',oryIntrospectionToken?:string}
+export type Grant={uid:string,scopes:Scope[],clientId:string,issuedAt:number,consentGeneration?:string}
 type Json=Record<string,unknown>
 const obj=(v:unknown):v is Json=>v!==null&&typeof v==='object'&&!Array.isArray(v)
 const str=(v:unknown,max=120)=>typeof v==='string'?v.slice(0,max):null
@@ -18,10 +18,13 @@ export function remoteConfig(env:NodeJS.ProcessEnv=process.env):Config|null{
  if(resource.pathname!=='/api/ltc/mcp'||introspection.origin!==issuer.origin)throw Error('CONFIG')
  const project=(env.FIREBASE_PROJECT_ID||'').trim()
  const clientId=env.LTC_MCP_INTROSPECTION_CLIENT_ID||'',clientSecret=env.LTC_MCP_INTROSPECTION_CLIENT_SECRET||''
+ const provider=env.LTC_MCP_PROVIDER==='ory'?'ory' as const:undefined
+ const oryIntrospectionToken=env.LTC_MCP_ORY_INTROSPECTION_TOKEN
+ if(provider&&(!oryIntrospectionToken||introspection.pathname!=='/admin/oauth2/introspect'))throw Error('CONFIG')
  const allowedClientIds=list(env.LTC_MCP_ALLOWED_CLIENT_IDS||'')
- if(!/^[a-z0-9-]{5,100}$/.test(project)||!clientId||!clientSecret||!allowedClientIds.length)throw Error('CONFIG')
+ if(!/^[a-z0-9-]{5,100}$/.test(project)||(!provider&&(!clientId||!clientSecret))||!allowedClientIds.length)throw Error('CONFIG')
  const allowedOrigins=list(env.LTC_MCP_ALLOWED_ORIGINS||'').map(v=>{const u=https(v);if(u.origin!==v)throw Error('CONFIG');return v})
- return {resource:resource.href,issuer:issuer.href.replace(/\/$/,''),introspection:introspection.href,clientId,clientSecret,allowedClientIds,project,allowedOrigins}
+ return {resource:resource.href,issuer:provider?(env.LTC_MCP_ISSUER||'').trim():issuer.href.replace(/\/$/,''),introspection:introspection.href,clientId,clientSecret,allowedClientIds,project,allowedOrigins,...(provider?{provider,oryIntrospectionToken}:{})}
 }
 export function metadata(config:Config){
  return {resource:config.resource,authorization_servers:[config.issuer],scopes_supported:SCOPES,bearer_methods_supported:['header']}
@@ -29,6 +32,12 @@ export function metadata(config:Config){
 export function grantFromIntrospection(raw:unknown,config:Config,now=Math.floor(Date.now()/1000)):Grant|null{
  // The configured issuer MUST derive firebase_uid from a verified account
  // link and consent, never from a user-editable profile or client parameter.
+ if(config.provider==='ory'){
+  if(!obj(raw)||raw.token_use!=='access_token'||!obj(raw.ext)||raw.sub!==raw.ext.firebase_uid||typeof raw.ext.ltc_consent_generation!=='string'||!/^[a-f0-9]{64}$/.test(raw.ext.ltc_consent_generation))return null
+  const generation=raw.ext.ltc_consent_generation
+  const grant=grantFromIntrospection({...raw,firebase_uid:raw.ext.firebase_uid},{...config,provider:undefined},now)
+  return grant?{...grant,consentGeneration:generation}:null
+ }
  if(!obj(raw)||raw.active!==true||raw.iss!==config.issuer||!uidOk(raw.firebase_uid)||
    typeof raw.sub!=='string'||!raw.sub||typeof raw.client_id!=='string'||!config.allowedClientIds.includes(raw.client_id)||
    !Number.isSafeInteger(raw.iat)||Number(raw.iat)>now||Number(raw.iat)<now-900||
@@ -45,7 +54,7 @@ export async function introspect(authorization:string|null,config:Config,request
  if(!match)return null
  const basic=Buffer.from(encodeURIComponent(config.clientId)+':'+encodeURIComponent(config.clientSecret)).toString('base64')
  const r=await request(config.introspection,{method:'POST',redirect:'error',cache:'no-store',
-  headers:{Authorization:'Basic '+basic,'Content-Type':'application/x-www-form-urlencoded',Accept:'application/json'},
+  headers:{Authorization:config.provider==='ory'?'Bearer '+config.oryIntrospectionToken:'Basic '+basic,'Content-Type':'application/x-www-form-urlencoded',Accept:'application/json'},
   body:new URLSearchParams({token:match[1],token_type_hint:'access_token'}),signal:AbortSignal.timeout(5000)})
  if(!r.ok)throw Error('AUTH_UNAVAILABLE')
  return grantFromIntrospection(await boundedJson(r,16384),config)

@@ -155,7 +155,7 @@ type DatedObservation=Observation&{day:string}
 const validObservation=(item:unknown,answer:string):Observation|null=>{
  if(!item||typeof item!=='object')return null
  const value=item as Record<string,unknown>
- if(typeof value.concept!=='string'||typeof value.quote!=='string'||!['demonstrated','partial','misconception'].includes(String(value.status)))return null
+ if(typeof value.concept!=='string'||typeof value.quote!=='string'||typeof value.status!=='string'||!['demonstrated','partial','misconception'].includes(value.status))return null
  const concept=value.concept.trim(),quote=value.quote.trim(),key=normalized(concept)
  if(!key||concept.length>80||quote.length<12||quote.length>240||!answer.includes(quote)||!(' '+normalized(quote)+' ').includes(' '+key+' '))return null
  return {concept,quote,status:value.status as ObservationStatus}

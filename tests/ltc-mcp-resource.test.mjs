@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {remoteConfig,metadata,grantFromIntrospection,introspect,publicPosition,readPositions,parseTool,toolResult,boundedJson} from '../src/lib/ltcMcpResource.ts'
 const env={LTC_MCP_ENABLED:'true',LTC_MCP_RESOURCE:'https://lita.example/api/ltc/mcp',LTC_MCP_ISSUER:'https://auth.example',LTC_MCP_INTROSPECTION_URL:'https://auth.example/introspect',LTC_MCP_INTROSPECTION_CLIENT_ID:'resource',LTC_MCP_INTROSPECTION_CLIENT_SECRET:'secret',LTC_MCP_ALLOWED_CLIENT_IDS:'client',FIREBASE_PROJECT_ID:'test-project'}
 const config=remoteConfig(env),now=10000
-const claims={active:true,iss:config.issuer,aud:config.resource,sub:'subject',firebase_uid:'owner-a',client_id:'client',exp:now+300,scope:'portfolio:read portfolio:amounts'}
+const claims={active:true,iss:config.issuer,aud:config.resource,sub:'subject',firebase_uid:'owner-a',client_id:'client',iat:now-10,exp:now+300,scope:'portfolio:read portfolio:amounts'}
 test('disabled by default and configuration fails closed',()=>{
  assert.equal(remoteConfig({}),null)
  assert.throws(()=>remoteConfig({...env,LTC_MCP_INTROSPECTION_URL:'https://other.example/introspect'}))
@@ -12,14 +12,14 @@ test('disabled by default and configuration fails closed',()=>{
  assert.equal(metadata(config).resource,config.resource)
 })
 test('requires trusted issuer, exact audience, account mapping, allowed client, active short-lived consent and read scope',()=>{
- assert.deepEqual(grantFromIntrospection(claims,config,now),{uid:'owner-a',scopes:['portfolio:read','portfolio:amounts']})
+ assert.deepEqual(grantFromIntrospection(claims,config,now),{uid:'owner-a',scopes:['portfolio:read','portfolio:amounts'],clientId:'client',issuedAt:now-10})
  for(const patch of [{active:false},{iss:'https://other.example'},{aud:'https://other.example'},{aud:[config.resource,'another']},{exp:now},{exp:now+901},{nbf:now+1},{firebase_uid:'../other'},{firebase_uid:undefined},{client_id:'other'},{scope:'portfolio:amounts'},{scope:'portfolio:write'}]){
   assert.equal(grantFromIntrospection({...claims,...patch},config,now),null)
  }
 })
 test('introspection runs on every call and rejects revocation without reusing cached grants',async()=>{
  let calls=0
- const fetcher=async(url,init)=>{calls++;assert.equal(url,config.introspection);assert.equal(init.redirect,'error');assert.ok(init.headers.Authorization.startsWith('Basic '));return Response.json({...claims,active:calls===1,exp:Math.floor(Date.now()/1000)+300})}
+ const fetcher=async(url,init)=>{calls++;assert.equal(url,config.introspection);assert.equal(init.redirect,'error');assert.ok(init.headers.Authorization.startsWith('Basic '));return Response.json({...claims,active:calls===1,iat:Math.floor(Date.now()/1000)-10,exp:Math.floor(Date.now()/1000)+300})}
  const bearer='Bearer '+ 'x'.repeat(32)
  assert.equal((await introspect(bearer,config,fetcher)).uid,'owner-a')
  assert.equal(await introspect(bearer,config,fetcher),null)

@@ -1,4 +1,5 @@
 import {remoteConfig,introspect,boundedJson,readOnlyAccessToken,readPositions,TOOLS,parseTool,toolResult} from '@/lib/ltcMcpResource'
+import {consentConfig,consentStore,consentAllows} from '@/lib/ltcMcpConsent'
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
 export const maxDuration=30
@@ -14,6 +15,7 @@ export async function POST(req:Request){
  let config:ReturnType<typeof remoteConfig>
  try{config=remoteConfig()}catch{return empty(503)}
  if(!config)return empty(404)
+ try{if(!consentConfig())return empty(503)}catch{return empty(503)}
  const u=new URL(req.url),resource=new URL(config.resource)
  if(u.origin!==resource.origin||u.pathname!==resource.pathname||u.search)return empty(400)
  const origin=req.headers.get('origin')
@@ -54,7 +56,12 @@ export async function POST(req:Request){
  if(!allowRead(grant.uid))return empty(429,{'Retry-After':'60'})
  try{
   const access=await readOnlyAccessToken(config)
+  const store=consentStore(config,access)
+  const before=await store.get(grant.uid,grant.clientId)
+  if(!consentAllows(before?.consent??null,grant,config))return empty(403)
   const positions=await readPositions(config,grant,access)
+  const after=await store.get(grant.uid,grant.clientId)
+  if(!after||after.updateTime!==before?.updateTime||!consentAllows(after.consent,grant,config))return empty(403)
   const data=toolResult(positions,grant,parsed)
   return rpc(id,{content:[{type:'text',text:JSON.stringify(data)}],isError:false})
  }catch{return rpc(id,{content:[{type:'text',text:'Portfolio unavailable or exceeds the preview limits.'}],isError:true})}

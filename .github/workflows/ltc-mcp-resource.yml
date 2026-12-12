@@ -3,6 +3,9 @@ on:
   pull_request:
     paths:
       - 'src/lib/ltcMcpResource.ts'
+      - 'src/lib/ltcMcpConsent.ts'
+      - 'src/app/api/ltc/mcp-consent/**'
+      - 'tests/ltc-mcp-consent.test.mjs'
       - 'src/app/api/ltc/mcp/**'
       - 'src/app/.well-known/oauth-protected-resource/**'
       - 'tests/ltc-mcp-resource.test.mjs'
@@ -19,5 +22,5 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-      - run: node --test tests/ltc-mcp-resource.test.mjs
+      - run: node --test tests/ltc-mcp-resource.test.mjs tests/ltc-mcp-consent.test.mjs
       - run: npm ci --ignore-scripts --no-audit --no-fund && npm run build

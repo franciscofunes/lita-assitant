@@ -1,9 +1,9 @@
 import {createSign} from 'node:crypto'
 
 export const SCOPES=['portfolio:read','portfolio:amounts','portfolio:names'] as const
-type Scope=typeof SCOPES[number]
-type Config={resource:string,issuer:string,introspection:string,clientId:string,clientSecret:string,allowedClientIds:string[],project:string,allowedOrigins:string[]}
-type Grant={uid:string,scopes:Scope[]}
+export type Scope=typeof SCOPES[number]
+export type Config={resource:string,issuer:string,introspection:string,clientId:string,clientSecret:string,allowedClientIds:string[],project:string,allowedOrigins:string[]}
+export type Grant={uid:string,scopes:Scope[],clientId:string,issuedAt:number}
 type Json=Record<string,unknown>
 const obj=(v:unknown):v is Json=>v!==null&&typeof v==='object'&&!Array.isArray(v)
 const str=(v:unknown,max=120)=>typeof v==='string'?v.slice(0,max):null
@@ -31,13 +31,14 @@ export function grantFromIntrospection(raw:unknown,config:Config,now=Math.floor(
  // link and consent, never from a user-editable profile or client parameter.
  if(!obj(raw)||raw.active!==true||raw.iss!==config.issuer||!uidOk(raw.firebase_uid)||
    typeof raw.sub!=='string'||!raw.sub||typeof raw.client_id!=='string'||!config.allowedClientIds.includes(raw.client_id)||
-   !Number.isSafeInteger(raw.exp)||Number(raw.exp)<=now||Number(raw.exp)>now+900||
+   !Number.isSafeInteger(raw.iat)||Number(raw.iat)>now||Number(raw.iat)<now-900||
+   !Number.isSafeInteger(raw.exp)||Number(raw.exp)<=Number(raw.iat)||Number(raw.exp)<=now||Number(raw.exp)>now+900||
    (raw.nbf!==undefined&&(!Number.isSafeInteger(raw.nbf)||Number(raw.nbf)>now))||
    !(raw.aud===config.resource||(Array.isArray(raw.aud)&&raw.aud.length===1&&raw.aud[0]===config.resource))||
    typeof raw.scope!=='string')return null
  const scopes=SCOPES.filter(s=>(raw.scope as string).split(' ').includes(s))
  if(!scopes.includes('portfolio:read'))return null
- return {uid:raw.firebase_uid,scopes}
+ return {uid:raw.firebase_uid,scopes,clientId:raw.client_id,issuedAt:Number(raw.iat)}
 }
 export async function introspect(authorization:string|null,config:Config,request:typeof fetch=fetch):Promise<Grant|null>{
  const match=/^Bearer ([A-Za-z0-9._~+\/=-]{20,4096})$/.exec(authorization||'')
@@ -97,7 +98,10 @@ export async function readPositions(config:Config,grant:Grant,access:string,requ
 }
 // Dedicated service account only: never fall back to the push/admin account.
 export async function readOnlyAccessToken(config:Config,request:typeof fetch=fetch):Promise<string>{
- const raw=JSON.parse(process.env.LTC_MCP_READ_SERVICE_ACCOUNT_JSON||'null')
+ return serviceAccessToken(config,process.env.LTC_MCP_READ_SERVICE_ACCOUNT_JSON,request)
+}
+export async function serviceAccessToken(config:Config,credential:string|undefined,request:typeof fetch=fetch):Promise<string>{
+ const raw=JSON.parse(credential||'null')
  if(!obj(raw)||raw.project_id!==config.project||typeof raw.client_email!=='string'||!raw.client_email.endsWith('.gserviceaccount.com')||typeof raw.private_key!=='string')throw Error('CONFIG')
  const now=Math.floor(Date.now()/1000),b64=(v:object)=>Buffer.from(JSON.stringify(v)).toString('base64url')
  const assertion=b64({alg:'RS256',typ:'JWT'})+'.'+b64({iss:raw.client_email,scope:'https://www.googleapis.com/auth/datastore',aud:'https://oauth2.googleapis.com/token',iat:now,exp:now+600})

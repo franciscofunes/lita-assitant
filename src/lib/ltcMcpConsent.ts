@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto'
-import {SCOPES,remoteConfig,boundedJson,type Config,type Grant,type Scope} from './ltcMcpResource'
+import {SCOPES,remoteConfig,boundedJson,type Config,type Grant,type Scope} from './ltcMcpResource.ts'
 
 const TTL=30*86400
 const obj=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v)

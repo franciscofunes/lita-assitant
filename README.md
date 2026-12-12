@@ -2,7 +2,7 @@
 
 **A focused Next.js companion service for [Lleva Tus Cuentas](https://github.com/franciscofunes/lleva-tus-cuentas).**
 
-[Live LTC app](https://llevatuscuentas.vercel.app/) · [Architecture](docs/architecture.md) · [Development & operations](docs/development.md) · [AI provider notes](docs/ai-providers.md) · [PDF analyzer](docs/card-statement-pdf.md)
+[Live LTC app](https://llevatuscuentas.vercel.app/) · [Architecture](docs/architecture.md) · [Development & operations](docs/development.md) · [AI provider notes](docs/ai-providers.md) · [PDF analyzer](docs/card-statement-pdf.md) · [Remote MCP preview](docs/ltc-mcp-remote.md)
 
 Lita is a **Next.js 13 / React 18 / TypeScript** app deployed on **Vercel**. It is embedded as an iframe inside LTC's React application, hosted on Vercel. It provides **bounded financial question answering**, configurable **AI provider fallback**, a transaction Markdown helper and a **deterministic, authenticated digital Visa PDF analyzer**.
 

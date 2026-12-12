@@ -29,7 +29,7 @@ export function inspectChallenge(raw:unknown,phase:Phase,uid:string,config:Confi
  const q=url.searchParams
  for(const key of ['client_id','response_type','code_challenge_method','code_challenge','redirect_uri','state'])if(q.getAll(key).length!==1)throw Error('INVALID_REQUEST')
  if(q.get('client_id')!==raw.client.client_id||q.get('response_type')!=='code'||q.get('code_challenge_method')!=='S256'||!(/^[A-Za-z0-9_-]{43}$/).test(q.get('code_challenge')||'')||!q.get('state'))throw Error('INVALID_REQUEST')
- const audiences=[...new Set([...(Array.isArray(raw.requested_access_token_audience)?raw.requested_access_token_audience:[]),...(Array.isArray(raw.requested_resources)?raw.requested_resources:[])])]
+ const audiences=Array.from(new Set([...(Array.isArray(raw.requested_access_token_audience)?raw.requested_access_token_audience:[]),...(Array.isArray(raw.requested_resources)?raw.requested_resources:[])]))
  if(audiences.length!==1||audiences[0]!==config.resource)throw Error('INVALID_AUDIENCE')
  // Hydra validates registered redirect URIs; additionally require exact match
  // with a URI supplied by the trusted admin client response, not the browser.

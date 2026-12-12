@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {parseChallengeRequest,challengePeriod,modelText,systemPrompt,retrieveHabitHistory} from '../src/lib/habitChallenges.ts'
+import {parseChallengeRequest,challengePeriod,modelText,systemPrompt,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput} from '../src/lib/habitChallenges.ts'
 const base={action:'open',consent:true,habitId:'habit1',day:'2026-12-06',frequency:'weekly',mode:'auto',title:'Aprender algo nuevo'}
 test('weekly period is stable and crosses month boundaries',()=>{assert.equal(challengePeriod('2026-12-06','weekly'),'2026-11-30');assert.equal(parseChallengeRequest(base).period,'2026-11-30');assert.equal(challengePeriod('2026-12-07','weekly'),'2026-12-07')})
 test('rejects missing consent, invalid ID/date/mode and oversized answers',()=>{for(const patch of [{consent:false},{habitId:'../x'},{day:'2026-02-30'},{mode:'unknown'},{action:'evaluate',answer:'x'.repeat(2001)}])assert.throws(()=>parseChallengeRequest({...base,...patch}));assert.equal(parseChallengeRequest({...base,action:'evaluate',answer:' mi respuesta '}).answer,'mi respuesta')})
@@ -15,3 +15,43 @@ test('history is opt-in and retrieval excludes future, unrelated, unfinished and
  assert.equal(retrieveHabitHistory([entry],parseChallengeRequest(base))[0].answer,'Aprendí Redis')
 })
 
+
+const makeEntry=(day,patch={})=>({habitId:'habit1',day,period:day,frequency:'daily',question:'Pregunta '+day,answer:'Respuesta '+day,feedback:'Devolución '+day,title:base.title,mode:'auto',...patch})
+test('latest answers stay in context and older relevance comes from the user, not model advice',()=>{
+ const input=parseChallengeRequest({...base,frequency:'daily',action:'evaluate',answer:'Redis expiración de claves'})
+ const entries=[1,2,3,4,5].map(n=>makeEntry('2026-12-0'+n))
+ entries.push(makeEntry('2026-11-29',{answer:'Redis expiración de claves'}),makeEntry('2026-11-28',{feedback:'Redis expiración de claves'}))
+ assert.deepEqual(retrieveHabitHistory(entries,input).map(r=>r.day),['2026-12-05','2026-12-04','2026-12-03','2026-12-02','2026-11-29'])
+})
+test('avoidance includes unanswered questions but excludes unrelated, future and same-period entries',()=>{
+ const input=parseChallengeRequest(base)
+ const pending=makeEntry('2026-12-05',{answer:'',feedback:'',question:'Pregunta pendiente'})
+ const done=makeEntry('2026-12-04',{question:'Pregunta anterior',feedback:'Consejo anterior'})
+ const rows=[pending,done,makeEntry('2026-12-07'),makeEntry('2026-12-03',{habitId:'other'}),makeEntry('2026-12-02',{frequency:'weekly',period:'2026-11-30'})]
+ assert.deepEqual(recentChallengeOutputs(rows,input,'open'),['Pregunta pendiente','Pregunta anterior'])
+ assert.deepEqual(recentChallengeOutputs(rows,input,'evaluate'),['Consejo anterior'])
+ assert.equal(retrieveHabitHistory(rows,input).length,1)
+})
+test('output avoidance is bounded and lexical duplicates ignore punctuation, accents and word order',()=>{
+ const input=parseChallengeRequest(base)
+ const rows=Array.from({length:12},(_,i)=>makeEntry('2026-11-'+String(i+1).padStart(2,'0')))
+ assert.equal(recentChallengeOutputs(rows,input,'open').length,8)
+ assert.equal(isRepeatedChallengeOutput('¿Qué aprendiste?', ['Que aprendiste!']),true)
+ assert.equal(isRepeatedChallengeOutput('Compará las ventajas de Redis con una base relacional usando ejemplos concretos.', ['Usando ejemplos concretos, compará las ventajas de Redis con una base relacional.']),true)
+ assert.equal(isRepeatedChallengeOutput('¿Cómo afecta la expiración a la memoria de Redis?', ['¿Qué diferencia hay entre Redis y una base relacional?']),false)
+ assert.equal(isRepeatedChallengeOutput('Probá un ejemplo nuevo', []),false)
+})
+test('daily and weekly angles rotate while preserving mode and stable period',()=>{
+ const a=suggestedChallengeAngle('2026-12-06','daily','quiz')
+ assert.notEqual(a,suggestedChallengeAngle('2026-12-07','daily','quiz'))
+ assert.notEqual(a,suggestedChallengeAngle('2026-12-06','daily','reflection'))
+ assert.notEqual(suggestedChallengeAngle('2026-11-30','weekly','auto'),suggestedChallengeAngle('2026-12-07','weekly','auto'))
+ assert.equal(a,suggestedChallengeAngle('2026-12-06','daily','quiz'))
+})
+test('feedback prioritizes the present answer and only mentions relevant history',()=>{
+ assert.match(systemPrompt('evaluate'),/pregunta actual y la respuesta actual/)
+ assert.match(systemPrompt('evaluate'),/No fuerces una conexión/)
+ assert.match(systemPrompt('evaluate'),/Si la respuesta es vaga/)
+ assert.match(systemPrompt('open'),/No presupongas lo que hizo hoy/)
+ assert.match(systemPrompt('open'),/recentOutputs/)
+})

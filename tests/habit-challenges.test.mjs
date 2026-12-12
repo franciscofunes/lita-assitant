@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {parseChallengeRequest,challengePeriod,modelText,systemPrompt,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,learningProfileInstruction,noveltyReviewPrompt,parseNoveltyReview,knowledgeEvidence,buildKnowledgeReview,knowledgeReviewPrompt,knowledgeReviewInstruction,selectSpacedReview,spacedReviewInstruction} from '../src/lib/habitChallenges.ts'
+import {parseChallengeRequest,challengePeriod,modelText,systemPrompt,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,learningProfileInstruction,noveltyReviewPrompt,parseNoveltyReview,knowledgeEvidence,buildKnowledgeReview,knowledgeReviewPrompt,knowledgeReviewInstruction,selectSpacedReview,spacedReviewInstruction,extractPersistentKnowledge,persistentKnowledgeReview,mergeKnowledgeReviews,persistentKnowledgeInstruction} from '../src/lib/habitChallenges.ts'
 const base={action:'open',consent:true,habitId:'habit1',day:'2026-12-06',frequency:'weekly',mode:'auto',title:'Aprender algo nuevo'}
 test('weekly period is stable and crosses month boundaries',()=>{assert.equal(challengePeriod('2026-12-06','weekly'),'2026-11-30');assert.equal(parseChallengeRequest(base).period,'2026-11-30');assert.equal(challengePeriod('2026-12-07','weekly'),'2026-12-07')})
 test('rejects missing consent, invalid ID/date/mode and oversized answers',()=>{for(const patch of [{consent:false},{habitId:'../x'},{day:'2026-02-30'},{mode:'unknown'},{action:'evaluate',answer:'x'.repeat(2001)}])assert.throws(()=>parseChallengeRequest({...base,...patch}));assert.equal(parseChallengeRequest({...base,action:'evaluate',answer:' mi respuesta '}).answer,'mi respuesta')})
@@ -145,4 +145,42 @@ test('quiz evidence sampling includes recent answers and older review horizons w
  const selected=knowledgeEvidence(rows,input,()=>false)
  assert.deepEqual(selected.map(x=>x.day),[1,2,3,4,5,7,15,30].map(day))
  assert.deepEqual(selected.map(x=>x.id),[0,1,2,3,4,5,6,7])
+})
+
+test('durable observation requires a literal concept and quote, an eligible quiz, and a non-sensitive subject',()=>{
+ const quiz=makeEntry('2026-12-05',{mode:'quiz',answer:'Redis guarda claves en memoria',feedback:'Devolución válida'})
+ const raw=(patch={})=>JSON.stringify({eligible:true,knowledgeObservation:{concept:'Redis',quote:quiz.answer,status:'demonstrated',...patch}})
+ const memory=extractPersistentKnowledge(raw(),quiz,()=>false)
+ assert.equal(memory.knowledgeDay,quiz.day)
+ assert.deepEqual(JSON.parse(memory.knowledgeObservation),{concept:'Redis',quote:quiz.answer,status:'demonstrated'})
+ assert.equal(extractPersistentKnowledge(raw({quote:'Redis inventado por el modelo'}),quiz,()=>false),null)
+ assert.equal(extractPersistentKnowledge(raw({concept:'Red'}),quiz,()=>false),null)
+ assert.equal(extractPersistentKnowledge(raw({status:'mastered'}),quiz,()=>false),null)
+ assert.equal(extractPersistentKnowledge(raw(),{...quiz,mode:'reflection'},()=>false),null)
+ assert.equal(extractPersistentKnowledge(raw(),quiz,()=>true),null)
+ assert.equal(extractPersistentKnowledge(JSON.stringify({eligible:false,knowledgeObservation:JSON.parse(memory.knowledgeObservation)}),quiz,()=>false),null)
+ assert.match(persistentKnowledgeInstruction,/No inventes citas/)
+})
+test('durable memory survives the short history window, respects scope and counts distinct days',()=>{
+ const input=parseChallengeRequest({...base,day:'2026-12-06',frequency:'daily',mode:'quiz'})
+ const quiz=(day,status='demonstrated',patch={})=>{
+  const c=makeEntry(day,{mode:'quiz',answer:'Redis guarda claves en memoria',...patch})
+  return {...c,knowledgeDay:day,knowledgeObservation:JSON.stringify({concept:'Redis',quote:'Redis guarda claves en memoria',status})}
+ }
+ const rows=[quiz('2026-09-02'),quiz('2026-09-03'),quiz('2026-09-03','demonstrated',{frequency:'weekly',period:'2026-08-31'}),quiz('2026-12-07'),quiz('2026-12-06'),quiz('2026-12-05','misconception',{habitId:'other'}),quiz('2026-12-04','misconception',{answer:'Otra respuesta'})]
+ const memory=persistentKnowledgeReview(rows,input,()=>false)
+ assert.deepEqual(memory,[{concept:'Redis',status:'demonstrated_multiple_days',lastDay:'2026-09-03',confirmedDays:2}])
+ assert.equal(selectSpacedReview(memory,input.day).concept,'Redis')
+ const corrected=persistentKnowledgeReview([...rows,quiz('2026-12-05','misconception')],input,()=>false)
+ assert.equal(corrected[0].status,'reinforce')
+ assert.equal(persistentKnowledgeReview(rows,input,()=>true).length,0)
+ assert.equal(persistentKnowledgeReview([],input,()=>false).length,0)
+})
+test('merge retains durable evidence without double counting and honors newer correction',()=>{
+ const durable=[{concept:'Redis',status:'demonstrated_multiple_days',lastDay:'2026-12-04',confirmedDays:4}]
+ const sampled=[{concept:'redis',status:'demonstrated_once',lastDay:'2026-12-04',confirmedDays:1}]
+ assert.deepEqual(mergeKnowledgeReviews(durable,sampled),durable)
+ const correction={concept:'Redis',status:'reinforce',lastDay:'2026-12-05',confirmedDays:0}
+ assert.deepEqual(mergeKnowledgeReviews(durable,[correction]),[correction])
+ assert.equal(mergeKnowledgeReviews(durable,[{...correction,lastDay:'2026-12-04'}])[0].status,'reinforce')
 })

@@ -141,14 +141,15 @@ export function buildKnowledgeReview(raw:unknown,evidence:KnowledgeEvidence){
   const data=JSON.parse(raw.trim().replace(/^\x60\x60\x60(?:json)?\s*|\x60\x60\x60$/gi,''))
   if(!Array.isArray(data?.observations)||data.observations.length>8)return []
   const byId=new Map(evidence.map(e=>[e.id,e])),seen=new Set<number>()
-  const groups=new Map<string,{concept:string,observations:{day:string,status:string}[]}>()
+  type KnowledgeGroup={concept:string,observations:{day:string,status:string}[]}
+  const groups=new Map<string,KnowledgeGroup>()
   for(const item of data.observations){
    if(!item||!Number.isInteger(item.id)||seen.has(item.id)||typeof item.concept!=='string'||typeof item.quote!=='string'||!['demonstrated','partial','misconception'].includes(item.status))continue
    const source=byId.get(item.id),concept=item.concept.trim(),quote=item.quote.trim()
    const key=normalized(concept)
    if(!source||!key||concept.length>80||quote.length<12||quote.length>240||!source.answer.includes(quote)||!normalized(quote).includes(key))continue
    seen.add(item.id)
-   const group=groups.get(key)||{concept,observations:[]}
+   const group:KnowledgeGroup=groups.get(key)??{concept,observations:[]}
    group.observations.push({day:source.day,status:item.status});groups.set(key,group)
   }
   return Array.from(groups.values()).map(g=>{

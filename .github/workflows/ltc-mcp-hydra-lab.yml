@@ -1,0 +1,22 @@
+name: LTC Hydra integration lab
+on:
+  pull_request:
+    paths:
+      - 'src/lib/ltcMcp*.ts'
+      - 'tests/integration/ltc-mcp-hydra.test.mjs'
+      - 'scripts/mcp-hydra-lab.sh'
+      - '.github/workflows/ltc-mcp-hydra-lab.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  disposable-hydra:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test disposable OAuth issuer with synthetic users
+        run: bash scripts/mcp-hydra-lab.sh

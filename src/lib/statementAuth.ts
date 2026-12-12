@@ -19,7 +19,7 @@ const decode = (value: string) => JSON.parse(Buffer.from(value, 'base64url').toS
  * decoding an untrusted JWT or accepting a userId from LTC.
  * Google's SecureToken signing keys rotate and are cached briefly.
  */
-export async function verifyLtcFirebaseToken(authorization: string | null): Promise<string> {
+export async function verifyLtcFirebaseToken(authorization: string | null, maxAuthAgeSeconds?: number): Promise<string> {
   // Firebase Project IDs are public. Some Vercel variables were added with
   // literal wrapping quotes (e.g. '"lleva-tus-cuentas"'); strip ONLY a
   // matching surrounding pair. Keep a strict project-ID whitelist and verify
@@ -64,6 +64,7 @@ export async function verifyLtcFirebaseToken(authorization: string | null): Prom
   const signatureOK = verify('RSA-SHA256', Buffer.from(parts[0] + '.' + parts[1]),
     signer, Buffer.from(parts[2], 'base64url'))
   if (!signatureOK) throw new Error('INVALID_SESSION')
+  if (maxAuthAgeSeconds !== undefined && (payload.auth_time > now || now - payload.auth_time > maxAuthAgeSeconds)) throw new Error('RECENT_LOGIN_REQUIRED')
   return payload.sub
 }
 

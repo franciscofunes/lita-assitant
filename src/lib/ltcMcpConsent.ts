@@ -1,10 +1,10 @@
-import {createHash} from 'node:crypto'
+import {createHash,randomBytes} from 'node:crypto'
 import {SCOPES,remoteConfig,boundedJson,type Config,type Grant,type Scope} from './ltcMcpResource.ts'
 
 const TTL=30*86400
 const obj=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v)
 const uidOk=(v:string)=>/^[A-Za-z0-9_-]{1,128}$/.test(v)
-export type Consent={uid:string,clientId:string,issuer:string,resource:string,scopes:Scope[],grantedAt:number,expiresAt:number,revoked:boolean}
+export type Consent={uid:string,clientId:string,issuer:string,resource:string,scopes:Scope[],grantedAt:number,expiresAt:number,revoked:boolean,generation?:string}
 type Stored={consent:Consent,updateTime:string}
 export function consentConfig(env:NodeJS.ProcessEnv=process.env):Config|null{
  if(env.LTC_MCP_CONSENT_ENABLED!=='true')return null
@@ -31,12 +31,12 @@ export function parseConsentAction(value:unknown,config:Config){
 export function makeConsent(uid:string,clientId:string,scopes:Scope[],config:Config,now=Math.floor(Date.now()/1000)):Consent{
  consentPath(uid,clientId)
  if(!config.allowedClientIds.includes(clientId)||!scopes.includes('portfolio:read')||scopes.some(s=>!SCOPES.includes(s)))throw Error('INVALID_SCOPE')
- return {uid,clientId,issuer:config.issuer,resource:config.resource,scopes,grantedAt:now,expiresAt:now+TTL,revoked:false}
+ return {uid,clientId,issuer:config.issuer,resource:config.resource,scopes,grantedAt:now,expiresAt:now+TTL,revoked:false,generation:randomBytes(32).toString('hex')}
 }
 export function consentAllows(consent:Consent|null,grant:Grant,config:Config,now=Math.floor(Date.now()/1000)){
  return !!consent&&!consent.revoked&&consent.uid===grant.uid&&consent.clientId===grant.clientId&&
  consent.issuer===config.issuer&&consent.resource===config.resource&&consent.expiresAt>now&&
- consent.grantedAt<grant.issuedAt&&grant.issuedAt<=now&&grant.scopes.every(s=>consent.scopes.includes(s))
+ (config.provider==='ory'?!!consent.generation&&consent.generation===grant.consentGeneration&&consent.grantedAt<=grant.issuedAt:consent.grantedAt<grant.issuedAt)&&grant.issuedAt<=now&&grant.scopes.every(s=>consent.scopes.includes(s))
 }
 export function publicConsent(c:Consent|null,clientId:string,config:Config,now=Math.floor(Date.now()/1000)){
  const active=!!c&&!c.revoked&&c.expiresAt>now&&c.issuer===config.issuer&&c.resource===config.resource
@@ -53,7 +53,7 @@ export function consentStore(config:Config,access:string,request:typeof fetch=fe
    const doc=await boundedJson(r,16384)
    if(!obj(doc)||!obj(doc.fields)||typeof doc.updateTime!=='string'||!obj(doc.fields.payload)||typeof doc.fields.payload.stringValue!=='string')throw Error('CONSENT_STORAGE')
    const c=JSON.parse(doc.fields.payload.stringValue) as Consent
-   if(!c||c.uid!==uid||c.clientId!==clientId||typeof c.issuer!=='string'||typeof c.resource!=='string'||!Array.isArray(c.scopes)||!c.scopes.includes('portfolio:read')||c.scopes.some(s=>!SCOPES.includes(s))||!Number.isSafeInteger(c.grantedAt)||!Number.isSafeInteger(c.expiresAt)||c.expiresAt!==c.grantedAt+TTL||typeof c.revoked!=='boolean')throw Error('CONSENT_STORAGE')
+   if(!c||c.uid!==uid||c.clientId!==clientId||typeof c.issuer!=='string'||typeof c.resource!=='string'||!Array.isArray(c.scopes)||!c.scopes.includes('portfolio:read')||c.scopes.some(s=>!SCOPES.includes(s))||!Number.isSafeInteger(c.grantedAt)||!Number.isSafeInteger(c.expiresAt)||c.expiresAt!==c.grantedAt+TTL||typeof c.revoked!=='boolean'||(c.generation!==undefined&&!/^[a-f0-9]{64}$/.test(c.generation)))throw Error('CONSENT_STORAGE')
    return {consent:c,updateTime:doc.updateTime}
   },
   async put(c:Consent,previous:Stored|null){

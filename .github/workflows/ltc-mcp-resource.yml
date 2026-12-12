@@ -4,6 +4,10 @@ on:
     paths:
       - 'src/lib/ltcMcpResource.ts'
       - 'src/lib/ltcMcpConsent.ts'
+      - 'src/lib/ltcMcpOry.ts'
+      - 'src/lib/statementAuth.ts'
+      - 'src/app/api/ltc/mcp-ory/**'
+      - 'tests/ltc-mcp-ory.test.mjs'
       - 'src/app/api/ltc/mcp-consent/**'
       - 'tests/ltc-mcp-consent.test.mjs'
       - 'src/app/api/ltc/mcp/**'
@@ -22,5 +26,5 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-      - run: node --test tests/ltc-mcp-resource.test.mjs tests/ltc-mcp-consent.test.mjs
+      - run: node --test tests/ltc-mcp-resource.test.mjs tests/ltc-mcp-consent.test.mjs tests/ltc-mcp-ory.test.mjs
       - run: npm ci --ignore-scripts --no-audit --no-fund && npm run build

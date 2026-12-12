@@ -4,7 +4,7 @@ import {isAllowedLtcAdviceOrigin} from '@/lib/ltcAdvice'
 import {getProviderAttemptOrder,resolveProviderAuthToken} from '@/lib/aiProviders'
 import {scoreChallenge,judgeInstruction,awardId,needsHabitAwardWriter,readHabitAwardFields} from '@/lib/habitScoring'
 import {habitProgressStore} from '@/lib/habitProgress'
-import {parseChallengeRequest,modelText,systemPrompt,Challenge,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput} from '@/lib/habitChallenges'
+import {parseChallengeRequest,modelText,systemPrompt,Challenge,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,learningProfileInstruction} from '@/lib/habitChallenges'
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
 export const maxDuration=60
@@ -93,6 +93,7 @@ export async function POST(req:NextRequest){
   const context=existing?{title:existing.title,mode:existing.mode,question:existing.question,answer:input.answer}:{title:input.title,mode:input.mode}
   let history:ReturnType<typeof retrieveHabitHistory>=[]
   let recentOutputs:string[]=[]
+  let learningProfile:ReturnType<typeof buildHabitLearningProfile>|undefined
   if(input.useHistory){
    const parent=url.slice(0,url.lastIndexOf('/entries/'))
    const response=await fetch(parent+':runQuery',{method:'POST',headers:{Authorization:authorization!,'Content-Type':'application/json'},cache:'no-store',signal:AbortSignal.timeout(4500),body:JSON.stringify({structuredQuery:{from:[{collectionId:'entries'}],where:{fieldFilter:{field:{fieldPath:'day'},op:'LESS_THAN',value:{stringValue:input.day}}},orderBy:[{field:{fieldPath:'day'},direction:'DESCENDING'}],limit:24}})})
@@ -101,6 +102,7 @@ export async function POST(req:NextRequest){
    const entries=rows.filter(row=>row.document).map(row=>decode(row.document!))
    history=retrieveHabitHistory(entries,input)
    recentOutputs=recentChallengeOutputs(entries,input,input.action)
+   learningProfile=buildHabitLearningProfile(entries,input,context.mode)
   }
   let generated='',rawEvaluation:unknown
   let repeated=false
@@ -109,8 +111,9 @@ export async function POST(req:NextRequest){
   // in the avoidance list, separately from the user's actual past answers.
   const modelContext={...context,day:input.day,period:input.period,frequency:input.frequency,
    history:history.map(({day,question,answer})=>({day,question,answer})),recentOutputs,
+   ...(learningProfile?{learningProfile}:{}),
    ...(input.action==='open'?{suggestedAngle:suggestedChallengeAngle(input.period,input.frequency,input.mode)}:{})}
-  const prompt=systemPrompt(input.action)+(progress&&input.action==='evaluate'&&existing?.mode==='quiz'?' '+judgeInstruction:'')
+  const prompt=systemPrompt(input.action)+(learningProfile?' '+learningProfileInstruction:'')+(progress&&input.action==='evaluate'&&existing?.mode==='quiz'?' '+judgeInstruction:'')
   for(const provider of getProviderAttemptOrder().slice(0,1)){
    try{
     const token=await resolveProviderAuthToken(provider);if(!token)continue

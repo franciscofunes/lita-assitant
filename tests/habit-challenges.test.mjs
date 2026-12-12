@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {parseChallengeRequest,challengePeriod,modelText,systemPrompt,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,learningProfileInstruction} from '../src/lib/habitChallenges.ts'
+import {parseChallengeRequest,challengePeriod,modelText,systemPrompt,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,learningProfileInstruction,noveltyReviewPrompt,parseNoveltyReview} from '../src/lib/habitChallenges.ts'
 const base={action:'open',consent:true,habitId:'habit1',day:'2026-12-06',frequency:'weekly',mode:'auto',title:'Aprender algo nuevo'}
 test('weekly period is stable and crosses month boundaries',()=>{assert.equal(challengePeriod('2026-12-06','weekly'),'2026-11-30');assert.equal(parseChallengeRequest(base).period,'2026-11-30');assert.equal(challengePeriod('2026-12-07','weekly'),'2026-12-07')})
 test('rejects missing consent, invalid ID/date/mode and oversized answers',()=>{for(const patch of [{consent:false},{habitId:'../x'},{day:'2026-02-30'},{mode:'unknown'},{action:'evaluate',answer:'x'.repeat(2001)}])assert.throws(()=>parseChallengeRequest({...base,...patch}));assert.equal(parseChallengeRequest({...base,action:'evaluate',answer:' mi respuesta '}).answer,'mi respuesta')})
@@ -85,4 +85,14 @@ test('learning profile depth is a suggestion, bounded and safe with no history',
  assert.ok(p.recentEvidence.every(x=>x.answerExcerpt.length<=240))
  assert.match(learningProfileInstruction,/no conceptos dominados/)
  assert.match(learningProfileInstruction,/no asignes nivel/)
+})
+
+test('semantic review accepts only boolean decisions, and unavailable reviews are unknown',()=>{
+ assert.equal(parseNoveltyReview('{"duplicate":true}'),true)
+ assert.equal(parseNoveltyReview('{"duplicate":false}'),false)
+ for(const raw of [null,{},'{"duplicate":"true"}','invalid','{}','x'.repeat(1001)])assert.equal(parseNoveltyReview(raw),null)
+ assert.match(noveltyReviewPrompt('open'),/aunque use otras palabras/)
+ assert.match(noveltyReviewPrompt('open'),/perspectiva realmente distinta NO es duplicado/)
+ assert.match(noveltyReviewPrompt('evaluate'),/Corregir un error que persiste/)
+ assert.match(noveltyReviewPrompt('evaluate'),/respuesta actual/)
 })

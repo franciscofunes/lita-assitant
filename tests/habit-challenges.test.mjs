@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {parseChallengeRequest,challengePeriod,modelText,systemPrompt,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,learningProfileInstruction,noveltyReviewPrompt,parseNoveltyReview} from '../src/lib/habitChallenges.ts'
+import {parseChallengeRequest,challengePeriod,modelText,systemPrompt,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,learningProfileInstruction,noveltyReviewPrompt,parseNoveltyReview,knowledgeEvidence,buildKnowledgeReview,knowledgeReviewPrompt,knowledgeReviewInstruction} from '../src/lib/habitChallenges.ts'
 const base={action:'open',consent:true,habitId:'habit1',day:'2026-12-06',frequency:'weekly',mode:'auto',title:'Aprender algo nuevo'}
 test('weekly period is stable and crosses month boundaries',()=>{assert.equal(challengePeriod('2026-12-06','weekly'),'2026-11-30');assert.equal(parseChallengeRequest(base).period,'2026-11-30');assert.equal(challengePeriod('2026-12-07','weekly'),'2026-12-07')})
 test('rejects missing consent, invalid ID/date/mode and oversized answers',()=>{for(const patch of [{consent:false},{habitId:'../x'},{day:'2026-02-30'},{mode:'unknown'},{action:'evaluate',answer:'x'.repeat(2001)}])assert.throws(()=>parseChallengeRequest({...base,...patch}));assert.equal(parseChallengeRequest({...base,action:'evaluate',answer:' mi respuesta '}).answer,'mi respuesta')})
@@ -95,4 +95,25 @@ test('semantic review accepts only boolean decisions, and unavailable reviews ar
  assert.match(noveltyReviewPrompt('open'),/perspectiva realmente distinta NO es duplicado/)
  assert.match(noveltyReviewPrompt('evaluate'),/Corregir un error que persiste/)
  assert.match(noveltyReviewPrompt('evaluate'),/respuesta actual/)
+})
+
+test('knowledge evidence excludes non-quizzes, sensitive topics, current and unrelated entries',()=>{
+ const input=parseChallengeRequest({...base,frequency:'daily',mode:'quiz'})
+ const quiz=(day,patch={})=>makeEntry(day,{mode:'quiz',answer:'Redis guarda claves en memoria',...patch})
+ const rows=[quiz('2026-12-05'),quiz('2026-12-04',{answer:'Medicacion diaria'}),quiz('2026-12-03',{mode:'reflection'}),quiz('2026-12-02',{feedback:''}),quiz('2026-12-06'),quiz('2026-12-07'),quiz('2026-12-01',{habitId:'other'})]
+ assert.deepEqual(knowledgeEvidence(rows,input,s=>/medicacion/i.test(s)),[{id:0,day:'2026-12-05',question:'Pregunta 2026-12-05',answer:'Redis guarda claves en memoria'}])
+ assert.equal(knowledgeEvidence(Array.from({length:12},(_,i)=>quiz('2026-11-'+String(i+1).padStart(2,'0'))),input,()=>false).length,8)
+})
+test('knowledge observations require literal evidence and distinct days; recent mistakes override prior success',()=>{
+ const evidence=[{id:0,day:'2026-12-05',answer:'Redis guarda claves en memoria',question:'Redis?'},{id:1,day:'2026-12-04',answer:'Redis permite expiracion de claves',question:'TTL?'},{id:2,day:'2026-12-04',answer:'Redis soporta expiracion de claves',question:'TTL?'},{id:3,day:'2026-12-03',answer:'Redis utiliza memoria',question:'Redis?'}]
+ const observation=(id,status,patch={})=>({id,concept:'Redis',quote:evidence[id]?.answer||'inexistente',status,...patch})
+ const assess=observations=>buildKnowledgeReview(JSON.stringify({observations}),evidence)
+ assert.deepEqual(assess([observation(1,'demonstrated'),observation(2,'demonstrated')]),[{concept:'Redis',status:'demonstrated_once',lastDay:'2026-12-04',confirmedDays:1}])
+ assert.equal(assess([observation(0,'demonstrated'),observation(1,'demonstrated')])[0].status,'demonstrated_multiple_days')
+ assert.equal(assess([observation(0,'misconception'),observation(1,'demonstrated'),observation(3,'demonstrated')])[0].status,'reinforce')
+ assert.equal(assess([observation(1,'demonstrated'),observation(2,'partial')])[0].status,'reinforce')
+ assert.deepEqual(assess([observation(0,'demonstrated',{quote:'Redis inventado por el modelo'}),observation(1,'demonstrated',{concept:'Kubernetes'}),observation(99,'demonstrated')]),[])
+ assert.deepEqual(buildKnowledgeReview('invalid',evidence),[])
+ assert.match(knowledgeReviewPrompt,/Omití respuestas vagas/)
+ assert.match(knowledgeReviewInstruction,/no un certificado de dominio/)
 })

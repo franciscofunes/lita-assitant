@@ -1,6 +1,6 @@
 export const modes=['auto','quiz','reflection','action'] as const
 export type Mode=typeof modes[number]
-export type Challenge={habitId:string,period:string,day:string,title:string,mode:Mode,frequency:'daily'|'weekly',question:string,answer:string,feedback:string}
+export type Challenge={habitId:string,period:string,day:string,title:string,mode:Mode,frequency:'daily'|'weekly',question:string,answer:string,feedback:string,knowledgeDay?:string,knowledgeObservation?:string}
 const bounded=(value:unknown,max:number)=>{if(typeof value!=='string'||!value.trim()||value.length>max)throw Error('INVALID_INPUT');return value.trim()}
 export function validDay(day:unknown):day is string{
  if(typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day))return false

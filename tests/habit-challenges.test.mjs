@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {parseChallengeRequest,challengePeriod,modelText,systemPrompt,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,learningProfileInstruction,noveltyReviewPrompt,parseNoveltyReview,knowledgeEvidence,buildKnowledgeReview,knowledgeReviewPrompt,knowledgeReviewInstruction} from '../src/lib/habitChallenges.ts'
+import {parseChallengeRequest,challengePeriod,modelText,systemPrompt,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,learningProfileInstruction,noveltyReviewPrompt,parseNoveltyReview,knowledgeEvidence,buildKnowledgeReview,knowledgeReviewPrompt,knowledgeReviewInstruction,selectSpacedReview,spacedReviewInstruction} from '../src/lib/habitChallenges.ts'
 const base={action:'open',consent:true,habitId:'habit1',day:'2026-12-06',frequency:'weekly',mode:'auto',title:'Aprender algo nuevo'}
 test('weekly period is stable and crosses month boundaries',()=>{assert.equal(challengePeriod('2026-12-06','weekly'),'2026-11-30');assert.equal(parseChallengeRequest(base).period,'2026-11-30');assert.equal(challengePeriod('2026-12-07','weekly'),'2026-12-07')})
 test('rejects missing consent, invalid ID/date/mode and oversized answers',()=>{for(const patch of [{consent:false},{habitId:'../x'},{day:'2026-02-30'},{mode:'unknown'},{action:'evaluate',answer:'x'.repeat(2001)}])assert.throws(()=>parseChallengeRequest({...base,...patch}));assert.equal(parseChallengeRequest({...base,action:'evaluate',answer:' mi respuesta '}).answer,'mi respuesta')})
@@ -116,4 +116,33 @@ test('knowledge observations require literal evidence and distinct days; recent 
  assert.deepEqual(buildKnowledgeReview('invalid',evidence),[])
  assert.match(knowledgeReviewPrompt,/Omití respuestas vagas/)
  assert.match(knowledgeReviewInstruction,/no un certificado de dominio/)
+})
+
+test('spaced review is due on 1/3/7/15/30 calendar days and never before',()=>{
+ const cases=[['reinforce',0,1],['demonstrated_once',1,3],['demonstrated_multiple_days',2,7],['demonstrated_multiple_days',3,15],['demonstrated_multiple_days',4,30],['demonstrated_multiple_days',8,30]]
+ const day=n=>new Date(Date.UTC(2026,10,30+n)).toISOString().slice(0,10)
+ for(const [status,confirmedDays,intervalDays] of cases){
+  const items=[{concept:'Redis',status,confirmedDays,lastDay:day(0)}]
+  assert.equal(selectSpacedReview(items,day(intervalDays-1)),null)
+  assert.deepEqual(selectSpacedReview(items,day(intervalDays)),{concept:'Redis',reason:status==='reinforce'?'reinforce':'retrieval_practice',dueDay:day(intervalDays),intervalDays,overdueDays:0})
+ }
+})
+test('spaced review selects one overdue concept, breaks ties by reinforcement and rejects inconsistent data',()=>{
+ const older={concept:'TTL',status:'demonstrated_once',confirmedDays:1,lastDay:'2026-12-01'}
+ const error={concept:'Cache',status:'reinforce',confirmedDays:0,lastDay:'2026-12-03'}
+ const invalid=[{...older,lastDay:'2026-12-08'},{...older,lastDay:'2026-02-30'},{...older,confirmedDays:0},{...error,confirmedDays:3},{...older,status:'unknown'}]
+ assert.equal(selectSpacedReview([older,error,...invalid],'2026-12-06').concept,'Cache')
+ assert.equal(selectSpacedReview([older,{...error,lastDay:'2026-12-04'}],'2026-12-06').concept,'TTL')
+ assert.equal(selectSpacedReview(invalid,'2026-12-06'),null)
+ assert.equal(selectSpacedReview([older],'invalid'),null)
+ assert.match(spacedReviewInstruction,/no revele la respuesta/)
+ assert.match(spacedReviewInstruction,/No repitas el ejercicio/)
+})
+test('quiz evidence sampling includes recent answers and older review horizons within eight entries',()=>{
+ const input=parseChallengeRequest({...base,day:'2026-12-06',frequency:'daily',mode:'quiz'})
+ const day=age=>new Date(Date.UTC(2026,11,6-age)).toISOString().slice(0,10)
+ const rows=Array.from({length:40},(_,i)=>makeEntry(day(i+1),{mode:'quiz',answer:'Redis guarda claves en memoria'}))
+ const selected=knowledgeEvidence(rows,input,()=>false)
+ assert.deepEqual(selected.map(x=>x.day),[1,2,3,4,5,7,15,30].map(day))
+ assert.deepEqual(selected.map(x=>x.id),[0,1,2,3,4,5,6,7])
 })

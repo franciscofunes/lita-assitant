@@ -4,7 +4,7 @@ import {isAllowedLtcAdviceOrigin} from '@/lib/ltcAdvice'
 import {getProviderAttemptOrder,resolveProviderAuthToken} from '@/lib/aiProviders'
 import {scoreChallenge,judgeInstruction,awardId,needsHabitAwardWriter,readHabitAwardFields,isSensitiveHabitTopic} from '@/lib/habitScoring'
 import {habitProgressStore} from '@/lib/habitProgress'
-import {parseChallengeRequest,modelText,systemPrompt,Challenge,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,learningProfileInstruction,noveltyReviewPrompt,parseNoveltyReview,knowledgeEvidence,knowledgeReviewPrompt,buildKnowledgeReview,knowledgeReviewInstruction} from '@/lib/habitChallenges'
+import {parseChallengeRequest,modelText,systemPrompt,Challenge,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,learningProfileInstruction,noveltyReviewPrompt,parseNoveltyReview,knowledgeEvidence,knowledgeReviewPrompt,buildKnowledgeReview,knowledgeReviewInstruction,selectSpacedReview,spacedReviewInstruction} from '@/lib/habitChallenges'
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
 export const maxDuration=60
@@ -96,15 +96,16 @@ export async function POST(req:NextRequest){
   let learningProfile:ReturnType<typeof buildHabitLearningProfile>|undefined
   let evidence:ReturnType<typeof knowledgeEvidence>=[]
   if(input.useHistory){
+   const educationalOpen=input.action==='open'&&context.mode==='quiz'&&!isSensitiveHabitTopic(context.title)
    const parent=url.slice(0,url.lastIndexOf('/entries/'))
-   const response=await fetch(parent+':runQuery',{method:'POST',headers:{Authorization:authorization!,'Content-Type':'application/json'},cache:'no-store',signal:AbortSignal.timeout(4500),body:JSON.stringify({structuredQuery:{from:[{collectionId:'entries'}],where:{fieldFilter:{field:{fieldPath:'day'},op:'LESS_THAN',value:{stringValue:input.day}}},orderBy:[{field:{fieldPath:'day'},direction:'DESCENDING'}],limit:24}})})
+   const response=await fetch(parent+':runQuery',{method:'POST',headers:{Authorization:authorization!,'Content-Type':'application/json'},cache:'no-store',signal:AbortSignal.timeout(4500),body:JSON.stringify({structuredQuery:{from:[{collectionId:'entries'}],where:{fieldFilter:{field:{fieldPath:'day'},op:'LESS_THAN',value:{stringValue:input.day}}},orderBy:[{field:{fieldPath:'day'},direction:'DESCENDING'}],limit:educationalOpen?48:24}})})
    if(!response.ok)return error(response.status)
    const rows=await response.json() as {document?:FireDoc}[]
    const entries=rows.filter(row=>row.document).map(row=>decode(row.document!))
-   history=retrieveHabitHistory(entries,input)
-   recentOutputs=recentChallengeOutputs(entries,input,input.action)
-   learningProfile=buildHabitLearningProfile(entries,input,context.mode)
-   if(input.action==='open'&&context.mode==='quiz'&&!isSensitiveHabitTopic(context.title))evidence=knowledgeEvidence(entries,input,isSensitiveHabitTopic)
+   history=retrieveHabitHistory(entries.slice(0,24),input)
+   recentOutputs=recentChallengeOutputs(entries.slice(0,24),input,input.action)
+   learningProfile=buildHabitLearningProfile(entries.slice(0,24),input,context.mode)
+   if(educationalOpen)evidence=knowledgeEvidence(entries,input,isSensitiveHabitTopic)
   }
   let generated='',rawEvaluation:unknown
   let repeated=false
@@ -128,12 +129,13 @@ export async function POST(req:NextRequest){
       if(result.ok){const data=await result.json();knowledgeReview=buildKnowledgeReview(data.choices?.[0]?.message?.content,evidence).filter(item=>!isSensitiveHabitTopic(item.concept))}
      }catch{/* optional formative review; preserve normal challenge generation */}
     }
+    const spacedReview=selectSpacedReview(knowledgeReview,input.day)
     let rejectedOutput=''
     // One bounded retry for repeated or malformed output. Only the accepted
     // response may be persisted or scored; never award XP for a rejected draft.
     for(let attempt=0;attempt<2;attempt++){
      try{
-      const result=await fetch(provider.baseUrl+'/chat/completions',{method:'POST',headers:{...provider.headers,Authorization:'Bearer '+token,'Content-Type':'application/json'},signal:AbortSignal.timeout(9000),body:JSON.stringify({model:provider.model,messages:[{role:'system',content:prompt+(knowledgeReview.length?' '+knowledgeReviewInstruction:'')+(attempt?' Intento de corrección: devolvé JSON válido, cambiá el enfoque de fondo, no parafrasees los ejemplos rechazados y fundamentá la respuesta en la información actual.':'')},{role:'user',content:JSON.stringify({...modelContext,...(knowledgeReview.length?{knowledgeReview}:{}),...(rejectedOutput?{rejectedOutput}:{})})}],max_tokens:450,temperature:input.action==='open'?0.7:0.5})})
+      const result=await fetch(provider.baseUrl+'/chat/completions',{method:'POST',headers:{...provider.headers,Authorization:'Bearer '+token,'Content-Type':'application/json'},signal:AbortSignal.timeout(9000),body:JSON.stringify({model:provider.model,messages:[{role:'system',content:prompt+(knowledgeReview.length?' '+knowledgeReviewInstruction:'')+(spacedReview?' '+spacedReviewInstruction:'')+(attempt?' Intento de corrección: devolvé JSON válido, cambiá el enfoque de fondo, no parafrasees los ejemplos rechazados y fundamentá la respuesta en la información actual.':'')},{role:'user',content:JSON.stringify({...modelContext,...(knowledgeReview.length?{knowledgeReview}:{}),...(spacedReview?{spacedReview}:{}),...(rejectedOutput?{rejectedOutput}:{})})}],max_tokens:450,temperature:input.action==='open'?0.7:0.5})})
       if(!result.ok)break
       const data=await result.json()
       const raw=data.choices?.[0]?.message?.content

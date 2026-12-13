@@ -1,3 +1,4 @@
+import {stagingGate} from '@/lib/ltcMcpStaging'
 import {verifyLtcFirebaseToken} from '@/lib/statementAuth'
 import {boundedJson,readOnlyAccessToken} from '@/lib/ltcMcpResource'
 import {consentStore} from '@/lib/ltcMcpConsent'
@@ -17,6 +18,7 @@ export async function POST(req:Request){
  let cfg:ReturnType<typeof oryConfig>
  try{cfg=oryConfig()}catch{return json(origin,503,{error:'Integración no configurada.'})}
  if(!cfg)return json(origin,404,{error:'Integración todavía no habilitada.'})
+ try{stagingGate()}catch{return json(origin,503,{error:'Entorno de pruebas no habilitado.'})}
  let uid:string
  try{uid=await verifyLtcFirebaseToken(req.headers.get('authorization'),600)}catch{return json(origin,401,{error:'Volvé a iniciar sesión en LTC y reiniciá la conexión desde el asistente.'})}
  let input:ReturnType<typeof parseOryAction>

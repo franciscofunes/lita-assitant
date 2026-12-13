@@ -1,3 +1,4 @@
+import {stagingGate} from '@/lib/ltcMcpStaging'
 import {verifyLtcFirebaseToken} from '@/lib/statementAuth'
 import {boundedJson,serviceAccessToken} from '@/lib/ltcMcpResource'
 import {consentConfig,consentStore,parseConsentAction,makeConsent,publicConsent} from '@/lib/ltcMcpConsent'
@@ -18,6 +19,7 @@ export async function POST(req:Request){
  let config:ReturnType<typeof consentConfig>
  try{config=consentConfig()}catch{return json(origin,503,{error:'Integraciones no configuradas.'})}
  if(!config)return json(origin,404,{error:'Integraciones todavía no habilitadas.'})
+ try{stagingGate()}catch{return json(origin,503,{error:'Entorno de pruebas no habilitado.'})}
  let uid:string
  try{uid=await verifyLtcFirebaseToken(req.headers.get('authorization'));if(!/^[A-Za-z0-9_-]{1,128}$/.test(uid))throw Error()}catch{return json(origin,401,{error:'Sesión inválida.'})}
  let action:ReturnType<typeof parseConsentAction>

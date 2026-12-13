@@ -33,8 +33,8 @@ export function summarizeMetrics(rows,rates={}){
   }
   if(!['generation','knowledge_review','novelty_review'].includes(r.stage)||!integer(r.durationMs))continue
   g.calls++;g.latencies.push(r.durationMs)
-  const stage=g.stages[r.stage]??={calls:0,ok:0,latencies:[]};stage.calls++;stage.latencies.push(r.durationMs)
-  if(r.outcome==='ok')stage.ok++
+  const stage=g.stages[r.stage]??={calls:0,ok:0,matched:0,latencies:[]};stage.calls++;stage.latencies.push(r.durationMs)
+  if(r.outcome==='ok'){stage.ok++;if(r.modelMatched===true)stage.matched++}
   else if(r.outcome==='http_error')g.httpErrors++
   else if(r.outcome==='timeout')g.timeouts++
   else g.otherErrors++

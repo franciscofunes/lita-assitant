@@ -82,7 +82,9 @@ export function scenarioResult(positions:Position[],g:Grant,input:ScenarioArgs,n
  })) }
  if(spec.revision!==revision)return {...base,ok:false,error:'PORTFOLIO_CHANGED',message:'Run list again and select current assets.'}
  const result=simulatePortfolioScenario(assets,spec,now)
- if(!result.ok)return {...base,ok:false,error:result.error}
+ // The vendored JavaScript engine infers ok as boolean, not a literal discriminant.
+ // Narrow by the actual error property before accessing success-only fields.
+ if('error' in result)return {...base,ok:false,error:result.error}
  // Vendored calculator can return partial metrics. Never leak names or
  // name-derived concentration when the grant lacks names.
  const mask=(v:typeof result.before)=>v?{...v,concentrationPct:names?v.concentrationPct:null,hhi:names?v.hhi:null}:null

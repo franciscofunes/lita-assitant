@@ -59,3 +59,7 @@ For actual client onboarding, an HTTPS staging issuer, Firebase test accounts, s
 ## Phase 6.2b.4 — staging-only enforcement
 
 All remote MCP HTTP endpoints now require the dedicated preview branch, separate Firebase project, exact preview origins and named consent database before allowing activation. The local Hydra lab still uses synthetic inputs directly at the helper layer. Follow the [isolated staging runbook](ltc-mcp-staging.md). Production cannot be enabled by flipping a feature flag alone.
+
+## Phase 6.2b.5 — persistent staging quotas
+
+All three remote POST handlers now require shared Firestore quota storage with a separate staging database and credential. Pre-authentication global budgets and verified owner limits replace the in-memory tool limiter. The [staging runbook](ltc-mcp-staging.md#4-distributed-quota-database-62b5) specifies limits, TTL, IAM and activation requirements. Earlier descriptions of the warm-instance limiter are historical. Upstream WAF protection, real database concurrency tests and staging provisioning remain required; production remains blocked.

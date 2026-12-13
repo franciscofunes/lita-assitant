@@ -1,3 +1,4 @@
+import {createRateLimiter} from '@/lib/ltcMcpRate'
 import {stagingGate} from '@/lib/ltcMcpStaging'
 import {verifyLtcFirebaseToken} from '@/lib/statementAuth'
 import {boundedJson,serviceAccessToken} from '@/lib/ltcMcpResource'
@@ -7,8 +8,8 @@ export const dynamic='force-dynamic'
 export const maxDuration=30
 // Exact first-party HTTPS origins only; never enable arbitrary deploy previews.
 const origins=()=>new Set((process.env.LTC_MCP_CONSENT_ORIGINS||'https://llevatuscuentas.vercel.app').split(',').map(v=>v.trim()).filter(v=>/^https:\/\/[^/]+$/.test(v)))
-const headers=(origin:string)=>({'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff',Vary:'Origin'})
-const json=(origin:string,status:number,body:object)=>new Response(JSON.stringify(body),{status,headers:{...headers(origin),'Content-Type':'application/json'}})
+const headers=(origin:string)=>({'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Expose-Headers':'Retry-After','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff',Vary:'Origin'})
+const json=(origin:string,status:number,body:object,extra:Record<string,string>={})=>new Response(JSON.stringify(body),{status,headers:{...headers(origin),'Content-Type':'application/json',...extra}})
 export async function OPTIONS(req:Request){
  const origin=req.headers.get('origin')||''
  return origins().has(origin)?new Response(null,{status:204,headers:headers(origin)}):new Response(null,{status:403})
@@ -20,10 +21,20 @@ export async function POST(req:Request){
  try{config=consentConfig()}catch{return json(origin,503,{error:'Integraciones no configuradas.'})}
  if(!config)return json(origin,404,{error:'Integraciones todavía no habilitadas.'})
  try{stagingGate()}catch{return json(origin,503,{error:'Entorno de pruebas no habilitado.'})}
+ let rate:Awaited<ReturnType<typeof createRateLimiter>>
+ try{
+  rate=await createRateLimiter(config)
+  const entry=await rate('consent-entry')
+  if(!entry.allowed)return json(origin,429,{error:'Demasiadas solicitudes. Reintentá en unos segundos.'},{'Retry-After':String(entry.retryAfter)})
+ }catch{return json(origin,503,{error:'Control de solicitudes no disponible.'})}
  let uid:string
  try{uid=await verifyLtcFirebaseToken(req.headers.get('authorization'));if(!/^[A-Za-z0-9_-]{1,128}$/.test(uid))throw Error()}catch{return json(origin,401,{error:'Sesión inválida.'})}
  let action:ReturnType<typeof parseConsentAction>
  try{if(!req.headers.get('content-type')?.startsWith('application/json'))throw Error();action=parseConsentAction(await boundedJson(req,4096),config)}catch{return json(origin,400,{error:'Solicitud inválida.'})}
+ try{
+  const owner=await rate(action.action==='list'?'consent-list':action.action==='authorize'?'consent-authorize':'consent-revoke',uid)
+  if(!owner.allowed)return json(origin,429,{error:'Demasiadas solicitudes. Reintentá en unos segundos.'},{'Retry-After':String(owner.retryAfter)})
+ }catch{return json(origin,503,{error:'Control de solicitudes no disponible.'})}
  try{
   // Dedicated grant writer credential. Never reuse portfolio reader or push account.
   const access=await serviceAccessToken(config,process.env.LTC_MCP_CONSENT_SERVICE_ACCOUNT_JSON)

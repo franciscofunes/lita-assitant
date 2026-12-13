@@ -328,3 +328,12 @@ export async function runHabitProviderRecovery<T>(providers:T[],deadline:number,
  }
  return false
 }
+
+/** Shared production/benchmark message assembly; callers supply already consent-scoped context. */
+export function habitGenerationPrompt(action:'open'|'evaluate',options:{profile?:boolean,judge?:string,recordKnowledge?:boolean,recommendLearning?:boolean}={}){
+ return systemPrompt(action)+(options.profile?' '+learningProfileInstruction:'')+(options.judge?' '+options.judge:'')+(options.recordKnowledge?' '+persistentKnowledgeInstruction:'')+(options.recommendLearning&&action==='evaluate'?' '+nextLearningStepInstruction:'')
+}
+export function habitGenerationMessages(prompt:string,context:object,options:{knowledgeReview?:KnowledgeReviewItem[],spacedReview?:ReturnType<typeof selectSpacedReview>,learningRecommendation?:LearningRecommendation|null,connectedConcepts?:string[],attempt?:number,rejectedOutput?:string}={}){
+ const {knowledgeReview=[],spacedReview,learningRecommendation,connectedConcepts=[],attempt,rejectedOutput}=options
+ return [{role:'system' as const,content:prompt+(knowledgeReview.length?' '+knowledgeReviewInstruction:'')+(spacedReview?' '+spacedReviewInstruction:'')+(learningRecommendation?' '+learningRecommendationInstruction:'')+(connectedConcepts.length?' '+crossHabitInstruction:'')+(attempt?' Intento de corrección: devolvé JSON válido, cambiá el enfoque de fondo, no parafrasees los ejemplos rechazados y fundamentá la respuesta en la información actual.':'')},{role:'user' as const,content:JSON.stringify({...context,...(knowledgeReview.length?{knowledgeReview}:{}),...(spacedReview?{spacedReview}:{}),...(learningRecommendation?{learningRecommendation}:{}),...(connectedConcepts.length?{crossHabitConcepts:connectedConcepts}:{}),...(rejectedOutput?{rejectedOutput}:{})})}]
+}

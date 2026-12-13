@@ -1,9 +1,9 @@
 import {createSign} from 'node:crypto'
 
 export const SCOPES=['portfolio:read','portfolio:amounts','portfolio:names'] as const
-type Scope=typeof SCOPES[number]
-type Config={resource:string,issuer:string,introspection:string,clientId:string,clientSecret:string,allowedClientIds:string[],project:string,allowedOrigins:string[]}
-type Grant={uid:string,scopes:Scope[]}
+export type Scope=typeof SCOPES[number]
+export type Config={resource:string,issuer:string,introspection:string,clientId:string,clientSecret:string,allowedClientIds:string[],project:string,allowedOrigins:string[],provider?:'ory',oryIntrospectionToken?:string}
+export type Grant={uid:string,scopes:Scope[],clientId:string,issuedAt:number,consentGeneration?:string}
 type Json=Record<string,unknown>
 const obj=(v:unknown):v is Json=>v!==null&&typeof v==='object'&&!Array.isArray(v)
 const str=(v:unknown,max=120)=>typeof v==='string'?v.slice(0,max):null
@@ -18,10 +18,13 @@ export function remoteConfig(env:NodeJS.ProcessEnv=process.env):Config|null{
  if(resource.pathname!=='/api/ltc/mcp'||introspection.origin!==issuer.origin)throw Error('CONFIG')
  const project=(env.FIREBASE_PROJECT_ID||'').trim()
  const clientId=env.LTC_MCP_INTROSPECTION_CLIENT_ID||'',clientSecret=env.LTC_MCP_INTROSPECTION_CLIENT_SECRET||''
+ const provider=env.LTC_MCP_PROVIDER==='ory'?'ory' as const:undefined
+ const oryIntrospectionToken=env.LTC_MCP_ORY_INTROSPECTION_TOKEN
+ if(provider&&(!oryIntrospectionToken||introspection.pathname!=='/admin/oauth2/introspect'))throw Error('CONFIG')
  const allowedClientIds=list(env.LTC_MCP_ALLOWED_CLIENT_IDS||'')
- if(!/^[a-z0-9-]{5,100}$/.test(project)||!clientId||!clientSecret||!allowedClientIds.length)throw Error('CONFIG')
+ if(!/^[a-z0-9-]{5,100}$/.test(project)||(!provider&&(!clientId||!clientSecret))||!allowedClientIds.length)throw Error('CONFIG')
  const allowedOrigins=list(env.LTC_MCP_ALLOWED_ORIGINS||'').map(v=>{const u=https(v);if(u.origin!==v)throw Error('CONFIG');return v})
- return {resource:resource.href,issuer:issuer.href.replace(/\/$/,''),introspection:introspection.href,clientId,clientSecret,allowedClientIds,project,allowedOrigins}
+ return {resource:resource.href,issuer:provider?(env.LTC_MCP_ISSUER||'').trim():issuer.href.replace(/\/$/,''),introspection:introspection.href,clientId,clientSecret,allowedClientIds,project,allowedOrigins,...(provider?{provider,oryIntrospectionToken}:{})}
 }
 export function metadata(config:Config){
  return {resource:config.resource,authorization_servers:[config.issuer],scopes_supported:SCOPES,bearer_methods_supported:['header']}
@@ -29,22 +32,29 @@ export function metadata(config:Config){
 export function grantFromIntrospection(raw:unknown,config:Config,now=Math.floor(Date.now()/1000)):Grant|null{
  // The configured issuer MUST derive firebase_uid from a verified account
  // link and consent, never from a user-editable profile or client parameter.
+ if(config.provider==='ory'){
+  if(!obj(raw)||raw.token_use!=='access_token'||!obj(raw.ext)||raw.sub!==raw.ext.firebase_uid||typeof raw.ext.ltc_consent_generation!=='string'||!/^[a-f0-9]{64}$/.test(raw.ext.ltc_consent_generation))return null
+  const generation=raw.ext.ltc_consent_generation
+  const grant=grantFromIntrospection({...raw,firebase_uid:raw.ext.firebase_uid},{...config,provider:undefined},now)
+  return grant?{...grant,consentGeneration:generation}:null
+ }
  if(!obj(raw)||raw.active!==true||raw.iss!==config.issuer||!uidOk(raw.firebase_uid)||
    typeof raw.sub!=='string'||!raw.sub||typeof raw.client_id!=='string'||!config.allowedClientIds.includes(raw.client_id)||
-   !Number.isSafeInteger(raw.exp)||Number(raw.exp)<=now||Number(raw.exp)>now+900||
+   !Number.isSafeInteger(raw.iat)||Number(raw.iat)>now||Number(raw.iat)<now-900||
+   !Number.isSafeInteger(raw.exp)||Number(raw.exp)<=Number(raw.iat)||Number(raw.exp)<=now||Number(raw.exp)>now+900||
    (raw.nbf!==undefined&&(!Number.isSafeInteger(raw.nbf)||Number(raw.nbf)>now))||
    !(raw.aud===config.resource||(Array.isArray(raw.aud)&&raw.aud.length===1&&raw.aud[0]===config.resource))||
    typeof raw.scope!=='string')return null
  const scopes=SCOPES.filter(s=>(raw.scope as string).split(' ').includes(s))
  if(!scopes.includes('portfolio:read'))return null
- return {uid:raw.firebase_uid,scopes}
+ return {uid:raw.firebase_uid,scopes,clientId:raw.client_id,issuedAt:Number(raw.iat)}
 }
 export async function introspect(authorization:string|null,config:Config,request:typeof fetch=fetch):Promise<Grant|null>{
  const match=/^Bearer ([A-Za-z0-9._~+\/=-]{20,4096})$/.exec(authorization||'')
  if(!match)return null
  const basic=Buffer.from(encodeURIComponent(config.clientId)+':'+encodeURIComponent(config.clientSecret)).toString('base64')
  const r=await request(config.introspection,{method:'POST',redirect:'error',cache:'no-store',
-  headers:{Authorization:'Basic '+basic,'Content-Type':'application/x-www-form-urlencoded',Accept:'application/json'},
+  headers:{Authorization:config.provider==='ory'?'Bearer '+config.oryIntrospectionToken:'Basic '+basic,'Content-Type':'application/x-www-form-urlencoded',Accept:'application/json'},
   body:new URLSearchParams({token:match[1],token_type_hint:'access_token'}),signal:AbortSignal.timeout(5000)})
  if(!r.ok)throw Error('AUTH_UNAVAILABLE')
  return grantFromIntrospection(await boundedJson(r,16384),config)
@@ -97,7 +107,10 @@ export async function readPositions(config:Config,grant:Grant,access:string,requ
 }
 // Dedicated service account only: never fall back to the push/admin account.
 export async function readOnlyAccessToken(config:Config,request:typeof fetch=fetch):Promise<string>{
- const raw=JSON.parse(process.env.LTC_MCP_READ_SERVICE_ACCOUNT_JSON||'null')
+ return serviceAccessToken(config,process.env.LTC_MCP_READ_SERVICE_ACCOUNT_JSON,request)
+}
+export async function serviceAccessToken(config:Config,credential:string|undefined,request:typeof fetch=fetch):Promise<string>{
+ const raw=JSON.parse(credential||'null')
  if(!obj(raw)||raw.project_id!==config.project||typeof raw.client_email!=='string'||!raw.client_email.endsWith('.gserviceaccount.com')||typeof raw.private_key!=='string')throw Error('CONFIG')
  const now=Math.floor(Date.now()/1000),b64=(v:object)=>Buffer.from(JSON.stringify(v)).toString('base64url')
  const assertion=b64({alg:'RS256',typ:'JWT'})+'.'+b64({iss:raw.client_email,scope:'https://www.googleapis.com/auth/datastore',aud:'https://oauth2.googleapis.com/token',iat:now,exp:now+600})

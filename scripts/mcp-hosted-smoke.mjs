@@ -4,7 +4,8 @@ import {randomBytes} from 'node:crypto'
 // Run locally with synthetic staging credentials only. Never print response
 // bodies, tokens, challenge URLs, JWT claims or financial values.
 const prod=['https://holalita.vercel.app','https://llevatuscuentas.vercel.app','https://lleva-tus-cuentas.netlify.app']
-const fail=stage=>{throw Error(stage)}
+class SmokeFailure extends Error {}
+const fail=stage=>{throw new SmokeFailure(stage)}
 const check=(value,stage)=>{if(!value)fail(stage)}
 const obj=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)
 const protocol='2025-11-25'
@@ -157,7 +158,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  }catch(e){
   // Errors from trusted checks carry only static text/status. Never dump
   // arbitrary exceptions or remote response bodies.
-  console.error('Hosted staging checks failed. '+(e instanceof Error?e.message.replace(/[\r\n]/g,' ').slice(0,180):'Unknown failure'))
+  console.error('Hosted staging checks failed. '+(e instanceof SmokeFailure?e.message.replace(/[\r\n]/g,' ').slice(0,180):'Unknown failure'))
   process.exitCode=1
  }
 }

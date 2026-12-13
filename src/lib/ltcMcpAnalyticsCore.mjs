@@ -1,3 +1,4 @@
+import {reconcilePortfolioPeriod} from './ltcMcpReconciliationCore.mjs';
 // Vendored pure calculation functions from LTC commit 84af39bb3d313f60e1f1c8c75d104163151d7b8e.
 // Source: src/utils/portfolioAnalytics.js and portfolioPublishedReturns.js.
 // Keep formulas aligned with LTC. No history/reconciliation or UI code here.
@@ -93,4 +94,84 @@ export function classifyPortfolioLiquidity(position={},now=new Date()){
   if(/^(diaria|diario|t\+1|t\+2|t\+3|24\s*h(?:s|oras)?|48\s*h(?:s|oras)?|72\s*h(?:s|oras)?|[123]\s*dias?)$/.test(raw))return {bucket:'one_to_three_days',daysToMaturity:null};
   if(/^(restringida|bloqueada|al vencimiento|vencimiento)$/.test(raw))return {bucket:'restricted',daysToMaturity:null};
   return {bucket:'unknown',daysToMaturity:null};
+}
+
+// Aggregate helpers vendored from LTC 9e77119b7fd90c178e85ba6f7c023d9d8ceef1e5.
+const scenarioNotes=new Set(['unsupported_asset','non_comparable_rate_type','fund_return_not_contractual_rate','cap_limits_eligible_balance','effective_rate_on_initial_eligible_notional','stops_at_maturity_no_renewal','assumed_365_day_basis']);
+export const isPortfolioReviewIssue=code=>!scenarioNotes.has(code);
+const safeCurrency=value=>typeof value==='string'&&/^[A-Z]{3,5}$/.test(value)?value:null;
+const pct=(n,d)=>d>0?n/d*100:null;
+
+const age=(value,now)=>{
+  const a=calendarDay(value),b=calendarDay(now);
+  return a===null||b===null||a>b?null:(b-a)/DAY;
+};
+
+// No totals across currencies. Coverage denominators are known nonnegative
+// balances only; incomplete data is explicitly surfaced.
+export function buildPortfolioAnalytics(positions=[],snapshots=[],now=new Date(),{staleAfterDays=30}={}){
+  const assets=(Array.isArray(positions)?positions:[]).filter(p=>p&&typeof p==='object');
+  const rows=(Array.isArray(snapshots)?snapshots:[]).filter(s=>s&&typeof s==='object');
+  const byId=new Map();
+  for(const s of rows){if(s.positionId==null)continue;if(!byId.has(s.positionId))byId.set(s.positionId,[]);byId.get(s.positionId).push(s);}
+  const perPosition=assets.map((p,index)=>{
+    const balance=validBalance(p.balance),currency=safeCurrency(p.currency);
+    const annual=projectPortfolioPosition(p,365,now),monthly=projectPortfolioPosition(p,365/12,now);
+    const liquidity=classifyPortfolioLiquidity(p,now);
+    const rateAgeDays=age(p.rateVerifiedAt,now),balanceAgeDays=age(p.lastVerifiedAt,now);
+    const reconciliation=reconcilePortfolioPeriod(p,byId.get(p.id)||[]);
+    const issues=[];
+    if(balance===null)issues.push('missing_or_invalid_balance');
+    if(!currency)issues.push('missing_or_invalid_currency');
+    if(!token(p.institution))issues.push('missing_institution');
+    if(annual.reason)issues.push(annual.reason);
+    issues.push(...annual.warnings);
+    if(liquidity.bucket==='unknown')issues.push('unknown_liquidity');
+    if(rateAgeDays===null&&annual.rate.method!=='non_yielding_cash')issues.push('rate_verification_unknown');
+    else if(rateAgeDays>staleAfterDays)issues.push('rate_verification_stale');
+    if(balanceAgeDays===null)issues.push('balance_verification_unknown');
+    else if(balanceAgeDays>staleAfterDays)issues.push('balance_verification_stale');
+    if(reconciliation.status!=='reconciled_recorded_period')issues.push(reconciliation.status);
+    const feeAmount=numeric(p.fees);
+    if(feeAmount===null||feeAmount<0)issues.push('fees_unknown');
+    else if(feeAmount>0)issues.push('fee_period_unknown');
+    return {index,id:p.id??null,currency,balance,institution:typeof p.institution==='string'?p.institution.trim():'',category:p.category||null,
+      rate:annual.rate,annual,monthly,liquidity,rateAgeDays,balanceAgeDays,
+      feesReported:feeAmount!==null&&feeAmount>=0?feeAmount:null,
+      periodGain:reconciliation.periodGain,reconciliationStatus:reconciliation.status,
+      issues:[...new Set(issues)]};
+  });
+  const groups=new Map();
+  perPosition.forEach(p=>{if(p.currency){if(!groups.has(p.currency))groups.set(p.currency,[]);groups.get(p.currency).push(p);}});
+  const currencies=[...groups.entries()].map(([currency,items])=>{
+    const known=items.filter(p=>p.balance!==null),balance=known.reduce((n,p)=>n+p.balance,0);
+    const rated=known.filter(p=>p.annual.grossInterest!==null);
+    const coveredBalance=rated.reduce((n,p)=>n+p.balance,0);
+    const annual=rated.length?rated.reduce((n,p)=>n+p.annual.grossInterest,0):null;
+    const monthly=rated.length?rated.reduce((n,p)=>n+p.monthly.grossInterest,0):null;
+    const institutions=new Map();
+    const buckets={immediate:0,one_to_three_days:0,at_maturity:0,restricted:0,unknown:0};
+    let unknownInstitutionBalance=0,unknownInstitutionCount=0;
+    known.forEach(p=>{
+      buckets[p.liquidity.bucket]+=p.balance;
+      const key=token(p.institution);
+      if(!key){unknownInstitutionBalance+=p.balance;unknownInstitutionCount++;return;}
+      if(!institutions.has(key))institutions.set(key,{institution:p.institution,balance:0});
+      institutions.get(key).balance+=p.balance;
+    });
+    const concentration=[...institutions.values()].map(i=>({...i,sharePct:pct(i.balance,balance)})).sort((a,b)=>b.balance-a.balance);
+    const complete=known.length===items.length&&unknownInstitutionCount===0;
+    return {currency,balance:known.length?balance:null,positionCount:items.length,knownBalanceCount:known.length,
+      projectedPositionCount:rated.length,projectedBalanceCoveragePct:pct(coveredBalance,balance),
+      projectionCoveredBalance:coveredBalance,annualGrossInterest:annual,monthlyGrossInterest:monthly,
+      coveredBalanceAnnualYieldPct:annual===null?null:pct(annual,coveredBalance),
+      concentration,unknownInstitutionBalance,
+      largestInstitutionSharePct:complete&&concentration.length?concentration[0].sharePct:null,
+      hhi:complete&&balance>0?concentration.reduce((sum,i)=>sum+i.sharePct*i.sharePct,0):null,
+      liquidityBalances:buckets,immediateLiquidityPct:pct(buckets.immediate,balance),
+      maturitySchedule:known.filter(p=>p.liquidity.daysToMaturity!==null).map(p=>({index:p.index,daysToMaturity:p.liquidity.daysToMaturity,balance:p.balance})).sort((a,b)=>a.daysToMaturity-b.daysToMaturity),
+      positionsNeedingReview:items.filter(p=>p.issues.some(isPortfolioReviewIssue)).length};
+  });
+  return {methodologyVersion:'1.0.0',asOf:new Date(dateMs(now)??0).toISOString(),staleAfterDays,
+    currencies,positions:perPosition,unallocatedCurrencyCount:perPosition.filter(p=>!p.currency).length};
 }

@@ -1,4 +1,4 @@
-import {SCOPES,boundedJson,type Config,type Scope} from './ltcMcpResource.ts'
+import {validScopeSet,SCOPES,boundedJson,type Config,type Scope} from './ltcMcpResource.ts'
 import {consentConfig,type Consent} from './ltcMcpConsent.ts'
 const obj=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v)
 type Phase='login'|'consent'
@@ -23,7 +23,7 @@ export function inspectChallenge(raw:unknown,phase:Phase,uid:string,config:Confi
  if(!obj(raw)||!obj(raw.client)||typeof raw.client.client_id!=='string'||!config.allowedClientIds.includes(raw.client.client_id)||
  !Array.isArray(raw.requested_scope)||typeof raw.request_url!=='string'||!(/^[A-Za-z0-9_-]{1,128}$/).test(uid))throw Error('INVALID_CHALLENGE')
  const scopes=SCOPES.filter(s=>(raw.requested_scope as unknown[]).includes(s))
- if(!scopes.includes('portfolio:read')||scopes.length!==raw.requested_scope.length)throw Error('INVALID_SCOPE')
+ if(!validScopeSet(scopes)||scopes.length!==raw.requested_scope.length)throw Error('INVALID_SCOPE')
  const url=new URL(raw.request_url),issuer=new URL(config.issuer)
  if(url.origin!==issuer.origin||url.pathname!=='/oauth2/auth'||url.username||url.password||url.hash)throw Error('INVALID_REQUEST')
  const q=url.searchParams

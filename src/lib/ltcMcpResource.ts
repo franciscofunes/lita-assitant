@@ -1,8 +1,9 @@
 import {createSign} from 'node:crypto'
 import {liveAnalytics} from './ltcMcpAnalytics.ts'
 
-export const SCOPES=['portfolio:read','portfolio:amounts','portfolio:names'] as const
+export const SCOPES=['portfolio:read','portfolio:amounts','portfolio:names','portfolio:history'] as const
 export type Scope=typeof SCOPES[number]
+export const validScopeSet=(scopes:readonly Scope[])=>scopes.includes('portfolio:read')&&(!scopes.includes('portfolio:history')||scopes.includes('portfolio:amounts'))
 export type Config={resource:string,issuer:string,introspection:string,clientId:string,clientSecret:string,allowedClientIds:string[],project:string,allowedOrigins:string[],consentDatabase?:string,provider?:'ory',oryIntrospectionToken?:string}
 export type Grant={uid:string,scopes:Scope[],clientId:string,issuedAt:number,consentGeneration?:string}
 type Json=Record<string,unknown>
@@ -49,7 +50,7 @@ export function grantFromIntrospection(raw:unknown,config:Config,now=Math.floor(
    !(raw.aud===config.resource||(Array.isArray(raw.aud)&&raw.aud.length===1&&raw.aud[0]===config.resource))||
    typeof raw.scope!=='string')return null
  const scopes=SCOPES.filter(s=>(raw.scope as string).split(' ').includes(s))
- if(!scopes.includes('portfolio:read'))return null
+ if(!validScopeSet(scopes))return null
  return {uid:raw.firebase_uid,scopes,clientId:raw.client_id,issuedAt:Number(raw.iat)}
 }
 export async function introspect(authorization:string|null,config:Config,request:typeof fetch=fetch):Promise<Grant|null>{
@@ -137,20 +138,22 @@ export async function serviceAccessToken(config:Config,credential:string|undefin
  return data.access_token
 }
 export const TOOLS=[
+ {name:'portfolio_history',description:'Recorded movements and reconciled periods of current positions; requires explicit history and amounts permissions. Paginated observations are unverified inputs; no historical return percentage.',inputSchema:{type:'object',properties:{offset:{type:'integer',minimum:0,maximum:1000},limit:{type:'integer',minimum:1,maximum:50}},additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}},
  {name:'portfolio_analytics',description:'Current recorded rate comparability, gross projections, liquidity, concentration and data quality by native currency; no historical returns or market quotes.',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}},
  {name:'portfolio_summary',description:'Read current registered position counts and known balances by native currency; no market quotes.',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}},
  {name:'portfolio_positions',description:'List current registered positions with bounded pagination and granted fields.',inputSchema:{type:'object',properties:{currency:{type:'string',pattern:'^[A-Z]{3,5}$'},offset:{type:'integer',minimum:0,maximum:200},limit:{type:'integer',minimum:1,maximum:20}},additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}}
 ]
 export function parseTool(name:unknown,args:unknown){
- if(name!=='portfolio_summary'&&name!=='portfolio_positions'&&name!=='portfolio_analytics')throw Error('Unknown tool')
+ if(name!=='portfolio_summary'&&name!=='portfolio_positions'&&name!=='portfolio_analytics'&&name!=='portfolio_history')throw Error('Unknown tool')
  if(!obj(args))throw Error('Invalid arguments')
- if(Object.keys(args).some(k=>name!=='portfolio_positions'||!['currency','offset','limit'].includes(k)))throw Error('Unexpected argument')
+ if(Object.keys(args).some(k=>!(name==='portfolio_positions'?['currency','offset','limit']:name==='portfolio_history'?['offset','limit']:[]).includes(k)))throw Error('Unexpected argument')
  if(args.currency!==undefined&&!currency(args.currency))throw Error('Invalid currency')
  const offset=args.offset===undefined?0:args.offset,limit=args.limit===undefined?20:args.limit
- if(!Number.isInteger(offset)||Number(offset)<0||Number(offset)>200||!Number.isInteger(limit)||Number(limit)<1||Number(limit)>20)throw Error('Invalid pagination')
+ if(!Number.isInteger(offset)||Number(offset)<0||Number(offset)>(name==='portfolio_history'?1000:200)||!Number.isInteger(limit)||Number(limit)<1||Number(limit)>(name==='portfolio_history'?50:20))throw Error('Invalid pagination')
  return {name,currency:currency(args.currency),offset:Number(offset),limit:Number(limit)}
 }
 export function toolResult(positions:Position[],grant:Grant,parsed:ReturnType<typeof parseTool>){
+ if(parsed.name==='portfolio_history')throw Error('HISTORY_REQUIRES_SEPARATE_READ')
  if(parsed.name==='portfolio_analytics')return liveAnalytics(positions,grant)
  const base={source:'live registered LTC positions; not market verified',readAt:new Date().toISOString(),privacy:{amounts:grant.scopes.includes('portfolio:amounts'),names:grant.scopes.includes('portfolio:names')},interpretation:'Do not combine currencies. Null is unavailable or withheld. These are recorded balances and rates, not audited returns.'}
  if(parsed.name==='portfolio_positions'){

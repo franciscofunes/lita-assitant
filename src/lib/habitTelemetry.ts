@@ -47,7 +47,11 @@ export function createHabitTelemetry(action:'open'|'evaluate',sink:Sink=line=>co
    emit('completion',{...providerFields(p),stage,outcome,status,durationMs:duration(clock()-started),...usage})
   }
  }
- return {providerAttempt,providerFailure,decision,completion,markCacheHit:()=>{cacheHit=true},finish:(status:number)=>{
+ const routing=(mode:'off'|'shadow'|'active',reason:string,preferred:{provider:string,model:string}|null)=>{
+  // No context, policy payload or habit classification in logs.
+  emit('routing',{mode,reason:reason==='default_context'?'unchanged':reason,preferred:preferred?providerFields({id:preferred.provider,model:preferred.model}):null})
+ }
+ return {providerAttempt,providerFailure,decision,completion,routing,markCacheHit:()=>{cacheHit=true},finish:(status:number)=>{
   if(finished)return;finished=true
   emit('request',{status,durationMs:duration(clock()-start),calls,drafts,accepted,lexicalRejected,semanticRejected,invalidDrafts,providersTried,fallbackUsed:providersTried>1,cacheHit,promptTokens,completionTokens,reportedTotalTokens,usageCompleteCalls,winner})
  }}

@@ -11,7 +11,7 @@ export function parseMetricLines(source){
   if(i<0)continue
   try{
    const row=JSON.parse(line.slice(i+marker.length))
-   if(row.version===1&&['open','evaluate'].includes(row.action)&&['request','completion','draft_decision','provider_attempt','provider_failure'].includes(row.event))rows.push(row)
+   if(row.version===1&&['open','evaluate'].includes(row.action)&&['request','completion','draft_decision','provider_attempt','provider_failure','routing'].includes(row.event))rows.push(row)
   }catch{/* incomplete or unrelated log line */}
  }
  return rows
@@ -33,8 +33,8 @@ export function summarizeMetrics(rows,rates={}){
   }
   if(!['generation','knowledge_review','novelty_review'].includes(r.stage)||!integer(r.durationMs))continue
   g.calls++;g.latencies.push(r.durationMs)
-  const stage=g.stages[r.stage]??={calls:0,ok:0,latencies:[]};stage.calls++;stage.latencies.push(r.durationMs)
-  if(r.outcome==='ok')stage.ok++
+  const stage=g.stages[r.stage]??={calls:0,ok:0,matched:0,latencies:[]};stage.calls++;stage.latencies.push(r.durationMs)
+  if(r.outcome==='ok'){stage.ok++;if(r.modelMatched===true)stage.matched++}
   else if(r.outcome==='http_error')g.httpErrors++
   else if(r.outcome==='timeout')g.timeouts++
   else g.otherErrors++
@@ -49,7 +49,8 @@ export function summarizeMetrics(rows,rates={}){
   }
  }
  const providers=[...groups.values()].map(({latencies,stages,costUsd,...g})=>({...g,estimatedCostUsd:g.pricedCalls?costUsd:null,unpricedCalls:g.calls-g.pricedCalls,p50Ms:percentile(latencies,.5),p95Ms:percentile(latencies,.95),stages:Object.fromEntries(Object.entries(stages).map(([name,{latencies,...s}])=>[name,{...s,p50Ms:percentile(latencies,.5),p95Ms:percentile(latencies,.95)}]))}))
- return {requests:{total:requests.length,successful:requests.filter(r=>r.status>=200&&r.status<300).length,cacheHits:requests.filter(r=>r.cacheHit===true).length,fallbackRequests:requests.filter(r=>r.fallbackUsed===true).length,generatedSuccesses:requests.filter(r=>r.accepted>0&&r.status>=200&&r.status<300).length,p50Ms:percentile(requests.map(r=>r.durationMs),.5),p95Ms:percentile(requests.map(r=>r.durationMs),.95)},providers}
+ const routing=rows.filter(r=>r.event==='routing').reduce((acc,r)=>{const key=['off','shadow','active'].includes(r.mode)?r.mode:'unknown';acc[key]=(acc[key]||0)+1;return acc},{})
+ return {routing,requests:{total:requests.length,successful:requests.filter(r=>r.status>=200&&r.status<300).length,cacheHits:requests.filter(r=>r.cacheHit===true).length,fallbackRequests:requests.filter(r=>r.fallbackUsed===true).length,generatedSuccesses:requests.filter(r=>r.accepted>0&&r.status>=200&&r.status<300).length,p50Ms:percentile(requests.map(r=>r.durationMs),.5),p95Ms:percentile(requests.map(r=>r.durationMs),.95)},providers}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const [path,ratePath]=process.argv.slice(2)

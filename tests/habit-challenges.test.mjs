@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {parseChallengeRequest,challengePeriod,modelText,systemPrompt,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,learningProfileInstruction,noveltyReviewPrompt,parseNoveltyReview,knowledgeEvidence,buildKnowledgeReview,knowledgeReviewPrompt,knowledgeReviewInstruction,selectSpacedReview,spacedReviewInstruction,extractPersistentKnowledge,persistentKnowledgeReview,mergeKnowledgeReviews,persistentKnowledgeInstruction,selectLearningRecommendation,learningRecommendationInstruction,nextLearningStepInstruction} from '../src/lib/habitChallenges.ts'
+import {parseChallengeRequest,challengePeriod,modelText,systemPrompt,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,learningProfileInstruction,noveltyReviewPrompt,parseNoveltyReview,knowledgeEvidence,buildKnowledgeReview,knowledgeReviewPrompt,knowledgeReviewInstruction,selectSpacedReview,spacedReviewInstruction,extractPersistentKnowledge,persistentKnowledgeReview,mergeKnowledgeReviews,persistentKnowledgeInstruction,selectLearningRecommendation,learningRecommendationInstruction,nextLearningStepInstruction,crossHabitConcepts,crossHabitInstruction} from '../src/lib/habitChallenges.ts'
 const base={action:'open',consent:true,habitId:'habit1',day:'2026-12-06',frequency:'weekly',mode:'auto',title:'Aprender algo nuevo'}
 test('weekly period is stable and crosses month boundaries',()=>{assert.equal(challengePeriod('2026-12-06','weekly'),'2026-11-30');assert.equal(parseChallengeRequest(base).period,'2026-11-30');assert.equal(challengePeriod('2026-12-07','weekly'),'2026-12-07')})
 test('rejects missing consent, invalid ID/date/mode and oversized answers',()=>{for(const patch of [{consent:false},{habitId:'../x'},{day:'2026-02-30'},{mode:'unknown'},{action:'evaluate',answer:'x'.repeat(2001)}])assert.throws(()=>parseChallengeRequest({...base,...patch}));assert.equal(parseChallengeRequest({...base,action:'evaluate',answer:' mi respuesta '}).answer,'mi respuesta')})
@@ -219,4 +219,30 @@ test('recommendation guardrails exclude sensitive, invalid and future evidence a
  assert.notEqual(recommend([],[],{period:'2026-12-06'}).angle,recommend([],[],{period:'2026-12-07'}).angle)
  assert.match(learningRecommendationInstruction,/no presupongas/)
  assert.match(nextLearningStepInstruction,/Si no aporta valor, omití/)
+})
+
+test('cross-habit source is explicit, scoped to open quiz with history consent',()=>{
+ const input={...base,mode:'quiz',frequency:'daily',useHistory:true,connectionHabitId:'source'}
+ assert.equal(parseChallengeRequest(input).connectionHabitId,'source')
+ for(const patch of [{useHistory:false},{mode:'auto'},{action:'evaluate',answer:'respuesta'}])assert.equal(parseChallengeRequest({...input,...patch}).connectionHabitId,undefined)
+ assert.equal(parseChallengeRequest({...input,connectionHabitId:undefined}).connectionHabitId,undefined)
+ for(const id of ['habit1','../source','','x'.repeat(129)])assert.throws(()=>parseChallengeRequest({...input,connectionHabitId:id}))
+})
+test('cross-habit bridge only exposes up to two verified positive concept labels, not source answers',()=>{
+ const input=parseChallengeRequest({...base,mode:'quiz',frequency:'daily',useHistory:true,connectionHabitId:'source'})
+ const rec={strategy:'explore',angle:'caso nuevo',focus:'Redis',avoidConcepts:['SQL']}
+ const row=(concept,day='2026-12-05',status='demonstrated',patch={})=>{
+  const answer=concept+' tiene un ejemplo de aplicación'
+  return makeEntry(day,{habitId:'source',title:'Matemática',mode:'quiz',answer,knowledgeDay:day,knowledgeObservation:JSON.stringify({concept,quote:answer,status}),...patch})
+ }
+ const rows=[row('Probabilidad'),row('Estadística','2026-12-04'),row('Álgebra','2026-12-03'),row('Redis'),row('SQL'),row('TTL'),row('Medicación'),row('Física','2026-12-02','partial'),row('Cálculo','2026-12-06'),row('Futuro','2026-12-07'),row('Otro','2026-12-01','demonstrated',{habitId:'unselected'}),row('Renombrado','2026-11-30','demonstrated',{title:'Anterior'}),row('Invención','2026-11-29','demonstrated',{answer:'No coincide'}),row('Fracción','2026-11-28','demonstrated',{mode:'reflection'})]
+ const project=(r=rows,sourceMode='quiz',recommendation=rec,request=input,title='Matemática')=>crossHabitConcepts(r,request,title,sourceMode,recommendation,['¿Cómo funciona TTL?'],s=>/medicaci[oó]n/i.test(s))
+ assert.deepEqual(project(),['Probabilidad','Estadística'])
+ assert.deepEqual(project(rows,'off'),[])
+ assert.deepEqual(project(rows,'quiz',{...rec,strategy:'reinforce'}),[])
+ assert.deepEqual(project(rows,'quiz',{...rec,strategy:'retrieval'}),[])
+ assert.deepEqual(project(rows,'quiz',rec,{...input,useHistory:false}),[])
+ assert.deepEqual(project(rows,'quiz',rec,input,'Medicación'),[])
+ assert.deepEqual(project([row('Probabilidad'),row('Probabilidad','2026-12-05','misconception',{frequency:'weekly',period:'2026-11-30'})]),[])
+ assert.match(crossHabitInstruction,/Si no hay conexión clara/)
 })

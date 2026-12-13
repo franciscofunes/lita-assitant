@@ -5,6 +5,7 @@ import {getProviderAttemptOrder,resolveProviderAuthToken} from '@/lib/aiProvider
 import {scoreChallenge,judgeInstruction,awardId,needsHabitAwardWriter,readHabitAwardFields,isSensitiveHabitTopic} from '@/lib/habitScoring'
 import {habitProgressStore} from '@/lib/habitProgress'
 import {parseChallengeRequest,modelText,Challenge,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,noveltyReviewPrompt,parseNoveltyReview,knowledgeEvidence,knowledgeReviewPrompt,buildKnowledgeReview,selectSpacedReview,extractPersistentKnowledge,persistentKnowledgeReview,mergeKnowledgeReviews,selectLearningRecommendation,crossHabitConcepts,habitProviderOptions,runHabitProviderRecovery,habitGenerationPrompt,habitGenerationMessages} from '@/lib/habitChallenges'
+import {routeHabitProviders} from '@/lib/habitRouting'
 import {createHabitTelemetry} from '@/lib/habitTelemetry'
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
@@ -131,7 +132,9 @@ export async function POST(req:NextRequest){
   const recordKnowledge=!!(progress&&input.useHistory&&input.action==='evaluate'&&existing?.mode==='quiz'&&!isSensitiveHabitTopic(existing.title+' '+existing.question+' '+input.answer))
   const recommendLearning=input.useHistory&&context.mode==='quiz'&&!isSensitiveHabitTopic(context.title+(input.action==='evaluate'?' '+(existing?.question||'')+' '+input.answer:''))
   const prompt=habitGenerationPrompt(input.action,{profile:!!learningProfile,judge:progress&&input.action==='evaluate'&&existing?.mode==='quiz'?judgeInstruction:undefined,recordKnowledge,recommendLearning})
-  const providers=getProviderAttemptOrder()
+  const routing=routeHabitProviders(getProviderAttemptOrder(),input.action,process.env.HABIT_ROUTING_MODE,process.env.HABIT_ROUTING_POLICY,Date.now(),!isSensitiveHabitTopic(context.title+' '+(existing?.question||'')+' '+input.answer))
+  const providers=routing.providers
+  telemetry.routing(routing.mode,routing.reason,routing.preferred)
   if(!providers.length)console.warn('[habit-challenges] no configured providers')
   await runHabitProviderRecovery(providers,now+40000,async(provider,budget)=>{
    telemetry.providerAttempt(provider)

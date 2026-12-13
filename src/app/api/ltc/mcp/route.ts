@@ -1,3 +1,4 @@
+import {canReadHistory,readHistory,historyResult} from '@/lib/ltcMcpHistory'
 import {createRateLimiter} from '@/lib/ltcMcpRate'
 import {stagingGate} from '@/lib/ltcMcpStaging'
 import {remoteConfig,introspect,boundedJson,readOnlyAccessToken,readPositions,TOOLS,parseTool,toolResult} from '@/lib/ltcMcpResource'
@@ -56,7 +57,7 @@ export async function POST(req:Request){
  if(body.method==='ping')return rpc(id,{})
  if(body.method==='tools/list'){
   if(params!==undefined&&(!params||typeof params!=='object'||Array.isArray(params)||Object.keys(params).some(k=>k!=='_meta')))return error(id,-32602,'Invalid list arguments')
-  return rpc(id,{tools:TOOLS})
+  return rpc(id,{tools:TOOLS.filter(t=>t.name!=='portfolio_history'||canReadHistory(grant!))})
  }
  if(body.method!=='tools/call')return error(id,-32601,'Method not found')
  let parsed:ReturnType<typeof parseTool>
@@ -64,6 +65,7 @@ export async function POST(req:Request){
   if(!params||typeof params!=='object'||Array.isArray(params)||Object.keys(params).some(k=>!['name','arguments','_meta'].includes(k)))throw Error()
   parsed=parseTool(params.name,params.arguments===undefined?{}:params.arguments)
  }catch{return error(id,-32602,'Invalid tool or arguments')}
+ if(parsed.name==='portfolio_history'&&!canReadHistory(grant))return empty(403)
  try{
   const tool=await rate('mcp-tool',grant.uid)
   if(!tool.allowed)return empty(429,{'Retry-After':String(tool.retryAfter)})
@@ -73,10 +75,9 @@ export async function POST(req:Request){
   const store=consentStore(config,access)
   const before=await store.get(grant.uid,grant.clientId)
   if(!consentAllows(before?.consent??null,grant,config))return empty(403)
-  const positions=await readPositions(config,grant,access,fetch,parsed.name==='portfolio_analytics')
+  const data=parsed.name==='portfolio_history'?historyResult(await readHistory(config,grant,access),grant,parsed.offset,parsed.limit):toolResult(await readPositions(config,grant,access,fetch,parsed.name==='portfolio_analytics'),grant,parsed)
   const after=await store.get(grant.uid,grant.clientId)
   if(!after||after.updateTime!==before?.updateTime||!consentAllows(after.consent,grant,config))return empty(403)
-  const data=toolResult(positions,grant,parsed)
   return rpc(id,{content:[{type:'text',text:JSON.stringify(data)}],isError:false})
  }catch{return rpc(id,{content:[{type:'text',text:'Portfolio unavailable or exceeds the preview limits.'}],isError:true})}
 }

@@ -2,7 +2,7 @@ import {createSign} from 'node:crypto'
 
 export const SCOPES=['portfolio:read','portfolio:amounts','portfolio:names'] as const
 export type Scope=typeof SCOPES[number]
-export type Config={resource:string,issuer:string,introspection:string,clientId:string,clientSecret:string,allowedClientIds:string[],project:string,allowedOrigins:string[],provider?:'ory',oryIntrospectionToken?:string}
+export type Config={resource:string,issuer:string,introspection:string,clientId:string,clientSecret:string,allowedClientIds:string[],project:string,allowedOrigins:string[],consentDatabase?:string,provider?:'ory',oryIntrospectionToken?:string}
 export type Grant={uid:string,scopes:Scope[],clientId:string,issuedAt:number,consentGeneration?:string}
 type Json=Record<string,unknown>
 const obj=(v:unknown):v is Json=>v!==null&&typeof v==='object'&&!Array.isArray(v)
@@ -21,10 +21,12 @@ export function remoteConfig(env:NodeJS.ProcessEnv=process.env):Config|null{
  const provider=env.LTC_MCP_PROVIDER==='ory'?'ory' as const:undefined
  const oryIntrospectionToken=env.LTC_MCP_ORY_INTROSPECTION_TOKEN
  if(provider&&(!oryIntrospectionToken||introspection.pathname!=='/admin/oauth2/introspect'))throw Error('CONFIG')
+ const consentDatabase=env.LTC_MCP_CONSENT_DATABASE
+ if(consentDatabase!==undefined&&!/^[a-z][a-z0-9-]{2,61}[a-z0-9]$/.test(consentDatabase))throw Error('CONFIG')
  const allowedClientIds=list(env.LTC_MCP_ALLOWED_CLIENT_IDS||'')
  if(!/^[a-z0-9-]{5,100}$/.test(project)||(!provider&&(!clientId||!clientSecret))||!allowedClientIds.length)throw Error('CONFIG')
  const allowedOrigins=list(env.LTC_MCP_ALLOWED_ORIGINS||'').map(v=>{const u=https(v);if(u.origin!==v)throw Error('CONFIG');return v})
- return {resource:resource.href,issuer:provider?(env.LTC_MCP_ISSUER||'').trim():issuer.href.replace(/\/$/,''),introspection:introspection.href,clientId,clientSecret,allowedClientIds,project,allowedOrigins,...(provider?{provider,oryIntrospectionToken}:{})}
+ return {resource:resource.href,issuer:provider?(env.LTC_MCP_ISSUER||'').trim():issuer.href.replace(/\/$/,''),introspection:introspection.href,clientId,clientSecret,allowedClientIds,project,allowedOrigins,...(consentDatabase?{consentDatabase}:{}),...(provider?{provider,oryIntrospectionToken}:{})}
 }
 export function metadata(config:Config){
  return {resource:config.resource,authorization_servers:[config.issuer],scopes_supported:SCOPES,bearer_methods_supported:['header']}

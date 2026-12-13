@@ -1,3 +1,4 @@
+import {stagingGate} from '@/lib/ltcMcpStaging'
 import {remoteConfig,introspect,boundedJson,readOnlyAccessToken,readPositions,TOOLS,parseTool,toolResult} from '@/lib/ltcMcpResource'
 import {consentConfig,consentStore,consentAllows} from '@/lib/ltcMcpConsent'
 export const runtime='nodejs'
@@ -15,6 +16,7 @@ export async function POST(req:Request){
  let config:ReturnType<typeof remoteConfig>
  try{config=remoteConfig()}catch{return empty(503)}
  if(!config)return empty(404)
+ try{stagingGate()}catch{return empty(503)}
  try{if(!consentConfig())return empty(503)}catch{return empty(503)}
  const u=new URL(req.url),resource=new URL(config.resource)
  if(u.origin!==resource.origin||u.pathname!==resource.pathname||u.search)return empty(400)

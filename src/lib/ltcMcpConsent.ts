@@ -43,7 +43,9 @@ export function publicConsent(c:Consent|null,clientId:string,config:Config,now=M
  return {clientId,active,scopes:active?c!.scopes:[],expiresAt:active?c!.expiresAt:null}
 }
 export function consentStore(config:Config,access:string,request:typeof fetch=fetch){
- const root='https://firestore.googleapis.com/v1/projects/'+config.project+'/databases/(default)/documents/'
+ const database=config.consentDatabase??'(default)'
+ if(database!=='(default)'&&!/^[a-z][a-z0-9-]{2,61}[a-z0-9]$/.test(database))throw Error('CONFIG')
+ const root='https://firestore.googleapis.com/v1/projects/'+config.project+'/databases/'+database+'/documents/'
  const call=(path:string,init:RequestInit={})=>request(root+path,{...init,redirect:'error',cache:'no-store',headers:{Authorization:'Bearer '+access,'Content-Type':'application/json'},signal:AbortSignal.timeout(5000)})
  return {
   async get(uid:string,clientId:string):Promise<Stored|null>{

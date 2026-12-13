@@ -9,6 +9,8 @@ on:
       - 'src/app/api/ltc/habit-challenges/**'
       - 'src/app/api/ltc/habit-progress/**'
       - 'tests/habit-challenges.test.mjs'
+      - 'tests/habit-quality.test.mjs'
+      - 'scripts/habit-quality-*.mjs'
       - '.github/workflows/habit-challenges.yml'
 jobs:
   challenges:
@@ -18,5 +20,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: node --test tests/habit-challenges.test.mjs tests/habit-scoring.test.mjs
+      - run: node --test tests/habit-challenges.test.mjs tests/habit-scoring.test.mjs tests/habit-quality.test.mjs
+      - run: node scripts/habit-quality-eval.mjs --json > habit-quality-report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: habit-quality-report
+          path: habit-quality-report.json
       - run: npm ci --ignore-scripts --no-audit --no-fund && npm run build

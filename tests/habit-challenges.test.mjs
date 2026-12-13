@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {parseChallengeRequest,challengePeriod,modelText,systemPrompt,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,learningProfileInstruction,noveltyReviewPrompt,parseNoveltyReview,knowledgeEvidence,buildKnowledgeReview,knowledgeReviewPrompt,knowledgeReviewInstruction,selectSpacedReview,spacedReviewInstruction,extractPersistentKnowledge,persistentKnowledgeReview,mergeKnowledgeReviews,persistentKnowledgeInstruction} from '../src/lib/habitChallenges.ts'
+import {parseChallengeRequest,challengePeriod,modelText,systemPrompt,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,learningProfileInstruction,noveltyReviewPrompt,parseNoveltyReview,knowledgeEvidence,buildKnowledgeReview,knowledgeReviewPrompt,knowledgeReviewInstruction,selectSpacedReview,spacedReviewInstruction,extractPersistentKnowledge,persistentKnowledgeReview,mergeKnowledgeReviews,persistentKnowledgeInstruction,selectLearningRecommendation,learningRecommendationInstruction,nextLearningStepInstruction} from '../src/lib/habitChallenges.ts'
 const base={action:'open',consent:true,habitId:'habit1',day:'2026-12-06',frequency:'weekly',mode:'auto',title:'Aprender algo nuevo'}
 test('weekly period is stable and crosses month boundaries',()=>{assert.equal(challengePeriod('2026-12-06','weekly'),'2026-11-30');assert.equal(parseChallengeRequest(base).period,'2026-11-30');assert.equal(challengePeriod('2026-12-07','weekly'),'2026-12-07')})
 test('rejects missing consent, invalid ID/date/mode and oversized answers',()=>{for(const patch of [{consent:false},{habitId:'../x'},{day:'2026-02-30'},{mode:'unknown'},{action:'evaluate',answer:'x'.repeat(2001)}])assert.throws(()=>parseChallengeRequest({...base,...patch}));assert.equal(parseChallengeRequest({...base,action:'evaluate',answer:' mi respuesta '}).answer,'mi respuesta')})
@@ -183,4 +183,40 @@ test('merge retains durable evidence without double counting and honors newer co
  const correction={concept:'Redis',status:'reinforce',lastDay:'2026-12-05',confirmedDays:0}
  assert.deepEqual(mergeKnowledgeReviews(durable,[correction]),[correction])
  assert.equal(mergeKnowledgeReviews(durable,[{...correction,lastDay:'2026-12-04'}])[0].status,'reinforce')
+})
+
+const recommendationInput={day:'2026-12-06',period:'2026-12-06',frequency:'daily',mode:'quiz',useHistory:true}
+const recommendationItem=(concept,lastDay,status='demonstrated_once',confirmedDays=1)=>({concept,lastDay,status,confirmedDays})
+const recommend=(items,questions=[],patch={},sensitive=()=>false)=>selectLearningRecommendation(items,{...recommendationInput,...patch},questions,sensitive)
+test('recommendations prioritize overdue evidence but skip concepts recently asked',()=>{
+ const error=recommendationItem('Redis','2026-12-01','reinforce',0)
+ const recall=recommendationItem('TTL','2026-12-02')
+ assert.equal(recommend([error,recall]).strategy,'reinforce')
+ assert.equal(recommend([error,recall],['¿Cómo funciona Redis?']).strategy,'retrieval')
+ assert.equal(recommend([error,recall],['¿Cómo funciona Redis?','¿Para qué sirve TTL?']).strategy,'explore')
+ assert.deepEqual(recommend([error,recall],['¿Cómo funciona Redis?','¿Para qué sirve TTL?']).avoidConcepts,['Redis','TTL'])
+ assert.equal(recommend([error],['¿Qué es Redistribución?']).strategy,'reinforce')
+})
+test('recommendations promote transfer or adjacent exploration only from positive evidence',()=>{
+ const anchor=recommendationItem('Redis','2026-12-05','demonstrated_multiple_days',2)
+ const neighbor=recommendationItem('TTL','2026-12-04')
+ const result=recommend([anchor,neighbor])
+ assert.equal(result.strategy,'transfer')
+ assert.equal(result.focus,'Redis')
+ assert.equal(result.relatedConcept,'TTL')
+ assert.equal(recommend([neighbor]).strategy,'explore')
+ assert.equal(recommend([neighbor]).focus,'TTL')
+ assert.equal(recommend([]).focus,undefined)
+ assert.equal(recommend([recommendationItem('Redis','2026-12-06','reinforce',0)]).focus,undefined)
+})
+test('recommendation guardrails exclude sensitive, invalid and future evidence and honor opt-out',()=>{
+ const good=recommendationItem('Redis','2026-12-04')
+ assert.equal(recommend([good],[],{mode:'reflection'}),null)
+ assert.equal(recommend([good],[],{useHistory:false}),null)
+ assert.equal(recommend([good],[],{period:'invalid'}),null)
+ const rows=[recommendationItem('Salud','2026-12-01','reinforce',0),recommendationItem('Redis','2026-12-08'),recommendationItem('TTL','2026-02-30'),recommendationItem('Cache','2026-12-04','demonstrated_multiple_days',1)]
+ assert.equal(recommend(rows,[],{},s=>s==='Salud').focus,undefined)
+ assert.notEqual(recommend([],[],{period:'2026-12-06'}).angle,recommend([],[],{period:'2026-12-07'}).angle)
+ assert.match(learningRecommendationInstruction,/no presupongas/)
+ assert.match(nextLearningStepInstruction,/Si no aporta valor, omití/)
 })

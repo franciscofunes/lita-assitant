@@ -73,7 +73,7 @@ export async function POST(req:Request){
   const store=consentStore(config,access)
   const before=await store.get(grant.uid,grant.clientId)
   if(!consentAllows(before?.consent??null,grant,config))return empty(403)
-  const positions=await readPositions(config,grant,access)
+  const positions=await readPositions(config,grant,access,fetch,parsed.name==='portfolio_analytics')
   const after=await store.get(grant.uid,grant.clientId)
   if(!after||after.updateTime!==before?.updateTime||!consentAllows(after.consent,grant,config))return empty(403)
   const data=toolResult(positions,grant,parsed)

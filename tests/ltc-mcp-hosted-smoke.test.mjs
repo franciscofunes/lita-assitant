@@ -35,10 +35,11 @@ function transport({leak=false,wrongOwner=false,revocationBroken=false}={}){
   if(![env.LTC_SMOKE_OAUTH_A,env.LTC_SMOKE_OAUTH_B].includes(token))return new Response(null,{status:401,headers:{'WWW-Authenticate':'Bearer resource_metadata="'+lita+'/.well-known/oauth-protected-resource/api/ltc/mcp"'}})
   const a=token===env.LTC_SMOKE_OAUTH_A,reply=result=>Response.json({jsonrpc:'2.0',id:body.id,result})
   if(body.method==='initialize')return reply({protocolVersion:'2025-11-25'})
-  if(body.method==='tools/list')return reply({tools:['portfolio_summary','portfolio_positions'].map(name=>({name,annotations:{readOnlyHint:true}}))})
+  if(body.method==='tools/list')return reply({tools:['portfolio_summary','portfolio_positions','portfolio_analytics'].map(name=>({name,annotations:{readOnlyHint:true}}))})
   if(body.params.arguments.uid)return Response.json({jsonrpc:'2.0',id:body.id,error:{code:-32602}})
   if(a&&revoked&&!revocationBroken)return new Response(null,{status:403})
   const isA=a&&!wrongOwner
+  if(body.params.name==='portfolio_analytics')return reply({isError:false,content:[{type:'text',text:JSON.stringify({currencies:[{currency:isA?'USD':'ARS',knownBalanceTotal:isA?101.25:null,annualGrossInterest:null,concentration:null}]})}]})
   const data=body.params.name==='portfolio_positions'?{total:1,privacy:{amounts:a,names:!a},items:[isA?{currency:'USD',balance:101.25,...(leak?{notes:'unexpected'}:{})}:{currency:'ARS',balance:null,name:'MCP synthetic B',institution:'Fixture institution'}]}:{positionCount:1,currencyTotals:[{currency:isA?'USD':'ARS',knownBalanceTotal:isA?101.25:null,knownBalanceCount:isA?1:0}]}
   return reply({isError:false,content:[{type:'text',text:JSON.stringify(data)}]})
  }

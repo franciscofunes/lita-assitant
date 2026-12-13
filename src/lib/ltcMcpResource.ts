@@ -1,4 +1,5 @@
 import {createSign} from 'node:crypto'
+import {liveAnalytics} from './ltcMcpAnalytics.ts'
 
 export const SCOPES=['portfolio:read','portfolio:amounts','portfolio:names'] as const
 export type Scope=typeof SCOPES[number]
@@ -71,7 +72,7 @@ export async function boundedJson(request:Request|Response,max:number):Promise<u
  return JSON.parse(Buffer.concat(chunks).toString('utf8'))
 }
 const FIELDS=['currency','category','balance','annualRate','rateType','liquidity','institution','name','maturityDate','lastVerifiedAt','rateVerifiedAt'] as const
-type Position={currency:string|null,category:string|null,balance:number|null,annualRatePct:number|null,rateType:string|null,liquidity:string|null,institution?:string|null,name?:string|null,maturityDate:string|null,lastVerifiedAt:string|null,rateVerifiedAt:string|null}
+export type Position={trackingMode?:string|null,principal?:number|null,maxInterestBearingBalance?:number|string|null,interestCalculationBasis?:string|null,currency:string|null,category:string|null,balance:number|null,annualRatePct:number|null,rateType:string|null,liquidity:string|null,institution?:string|null,name?:string|null,maturityDate:string|null,lastVerifiedAt:string|null,rateVerifiedAt:string|null}
 const enums=(v:unknown,allowed:string[])=>typeof v==='string'&&allowed.includes(v)?v:null
 const date=(v:unknown)=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z)?$/.test(v)&&Number.isFinite(Date.parse(v))?v:null
 function field(value:unknown):unknown{
@@ -82,30 +83,41 @@ function field(value:unknown):unknown{
  if(typeof value.integerValue==='string'&&/^-?\d+$/.test(value.integerValue)){const n=Number(value.integerValue);return Number.isSafeInteger(n)?n:null}
  return null
 }
-export function publicPosition(fields:unknown,grant:Grant):Position{
+export function publicPosition(fields:unknown,grant:Grant,analytics=false):Position{
  const f=obj(fields)?fields:{},get=(k:string)=>field(f[k])
  const b=num(get('balance'))
  const p:Position={currency:currency(get('currency')),category:enums(get('category'),['Cuenta remunerada','Plazo fijo','FCI','ETF','Crypto / staking','Cash','Carry trade','Otro']),
   balance:grant.scopes.includes('portfolio:amounts')&&b!==null&&b>=0?b:null,annualRatePct:num(get('annualRate')),
-  rateType:enums(get('rateType'),['TNA','TEA','APY','TIR','VARIABLE','HISTORICAL']),
-  liquidity:enums(get('liquidity'),['Inmediata','Diaria','24 hs','48 hs','72 hs','T+0','T+1','T+2','T+3','Al vencimiento','Vencimiento','Restringida']),
+  rateType:enums(typeof get('rateType')==='string'?String(get('rateType')).toUpperCase():null,['TNA','TEA','APY','TIR','VARIABLE','HISTORICAL']),
+  liquidity:enums(get('liquidity'),['Inmediata','Inmediato','Diaria','Diario','24 h','48 h','72 h','24 hs','48 hs','72 hs','T+0','T+1','T+2','T+3','Al vencimiento','Vencimiento','Restringida','Bloqueada','A la vista','Mismo día','Rescate 24 h','Rescate 48 h','Rescate 72 h']),
   maturityDate:date(get('maturityDate')),lastVerifiedAt:date(get('lastVerifiedAt')),rateVerifiedAt:date(get('rateVerifiedAt'))}
  if(grant.scopes.includes('portfolio:names')){p.institution=str(get('institution'));p.name=str(get('name'))}
+ if(analytics){
+  p.trackingMode=enums(get('trackingMode'),['NAV','MATURITY','DAILY_RATE','MANUAL'])
+  const basis=get('interestCalculationBasis')
+  p.interestCalculationBasis=typeof basis==='string'&&basis.length<=120?basis:null
+  if(grant.scopes.includes('portfolio:amounts')){
+   const principal=num(get('principal')),cap=get('maxInterestBearingBalance')
+   p.principal=principal!==null&&principal>=0?principal:null
+   p.maxInterestBearingBalance=typeof cap==='string'&&/^sin tope$/i.test(cap.trim())?'Sin tope':typeof cap==='number'&&Number.isFinite(cap)&&cap>=0?cap:null
+  }
+ }
  return p
 }
-export async function readPositions(config:Config,grant:Grant,access:string,request:typeof fetch=fetch):Promise<Position[]>{
+export async function readPositions(config:Config,grant:Grant,access:string,request:typeof fetch=fetch,analytics=false):Promise<Position[]>{
  if(!uidOk(grant.uid)||!grant.scopes.includes('portfolio:read'))throw Error('FORBIDDEN')
  const url=new URL('https://firestore.googleapis.com/v1/projects/'+config.project+'/databases/(default)/documents/users/'+encodeURIComponent(grant.uid)+'/portfolioPositions')
  url.searchParams.set('pageSize','201')
  const fields=FIELDS.filter(f=>(f!=='balance'||grant.scopes.includes('portfolio:amounts'))&&(!['name','institution'].includes(f)||grant.scopes.includes('portfolio:names')))
- fields.forEach(f=>url.searchParams.append('mask.fieldPaths',f))
+ const analyticsFields=analytics?['trackingMode','interestCalculationBasis',...(grant.scopes.includes('portfolio:amounts')?['principal','maxInterestBearingBalance']:[])]:[]
+ ;[...fields,...analyticsFields].forEach(f=>url.searchParams.append('mask.fieldPaths',f))
  const r=await request(url,{headers:{Authorization:'Bearer '+access},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)})
  if(!r.ok)throw Error('STORAGE_UNAVAILABLE')
  const body=await boundedJson(r,1024*1024)
  if(!obj(body)||body.nextPageToken||(body.documents!==undefined&&!Array.isArray(body.documents)))throw Error('POSITION_LIMIT')
  const docs=Array.isArray(body.documents)?body.documents:[]
  if(docs.length>200)throw Error('POSITION_LIMIT')
- return docs.map(d=>{if(!obj(d))throw Error('STORAGE_UNAVAILABLE');return publicPosition(d.fields,grant)})
+ return docs.map(d=>{if(!obj(d))throw Error('STORAGE_UNAVAILABLE');return publicPosition(d.fields,grant,analytics)})
 }
 // Dedicated service account only: never fall back to the push/admin account.
 export async function readOnlyAccessToken(config:Config,request:typeof fetch=fetch):Promise<string>{
@@ -125,19 +137,21 @@ export async function serviceAccessToken(config:Config,credential:string|undefin
  return data.access_token
 }
 export const TOOLS=[
+ {name:'portfolio_analytics',description:'Current recorded rate comparability, gross projections, liquidity, concentration and data quality by native currency; no historical returns or market quotes.',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}},
  {name:'portfolio_summary',description:'Read current registered position counts and known balances by native currency; no market quotes.',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}},
  {name:'portfolio_positions',description:'List current registered positions with bounded pagination and granted fields.',inputSchema:{type:'object',properties:{currency:{type:'string',pattern:'^[A-Z]{3,5}$'},offset:{type:'integer',minimum:0,maximum:200},limit:{type:'integer',minimum:1,maximum:20}},additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}}
 ]
 export function parseTool(name:unknown,args:unknown){
- if(name!=='portfolio_summary'&&name!=='portfolio_positions')throw Error('Unknown tool')
+ if(name!=='portfolio_summary'&&name!=='portfolio_positions'&&name!=='portfolio_analytics')throw Error('Unknown tool')
  if(!obj(args))throw Error('Invalid arguments')
- if(Object.keys(args).some(k=>name==='portfolio_summary'||!['currency','offset','limit'].includes(k)))throw Error('Unexpected argument')
+ if(Object.keys(args).some(k=>name!=='portfolio_positions'||!['currency','offset','limit'].includes(k)))throw Error('Unexpected argument')
  if(args.currency!==undefined&&!currency(args.currency))throw Error('Invalid currency')
  const offset=args.offset===undefined?0:args.offset,limit=args.limit===undefined?20:args.limit
  if(!Number.isInteger(offset)||Number(offset)<0||Number(offset)>200||!Number.isInteger(limit)||Number(limit)<1||Number(limit)>20)throw Error('Invalid pagination')
  return {name,currency:currency(args.currency),offset:Number(offset),limit:Number(limit)}
 }
 export function toolResult(positions:Position[],grant:Grant,parsed:ReturnType<typeof parseTool>){
+ if(parsed.name==='portfolio_analytics')return liveAnalytics(positions,grant)
  const base={source:'live registered LTC positions; not market verified',readAt:new Date().toISOString(),privacy:{amounts:grant.scopes.includes('portfolio:amounts'),names:grant.scopes.includes('portfolio:names')},interpretation:'Do not combine currencies. Null is unavailable or withheld. These are recorded balances and rates, not audited returns.'}
  if(parsed.name==='portfolio_positions'){
   const items=positions.filter(p=>!parsed.currency||p.currency===parsed.currency)

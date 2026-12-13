@@ -88,3 +88,30 @@ Every counted request consumes its budget before performing the corresponding wo
 The pre-authentication budgets deliberately use fixed global keys instead of untrusted IP or token values, avoiding arbitrary document creation. A hostile caller can nevertheless exhaust the shared budget and temporarily block other users, including revocation; keep staging private/controlled, enforce Vercel or upstream WAF limits before the function, and use the existing emergency disable flags or upstream token revocation if the UI is unavailable. The limiter itself still consumes Google OAuth and Firestore calls; it is not a DDoS/cost shield. No public access or production activation is approved by these changes. Before onboarding, test a real quota database with concurrent requests across separate instances, validate TTL and IAM isolation, and confirm upstream throttling and emergency revocation. The CI tests use simulated Firestore preconditions, not actual deployed infrastructure.
 
 References: [Firestore conditional patch](https://cloud.google.com/firestore/docs/reference/rest/v1/projects.databases.documents/patch), [Firestore TTL](https://firebase.google.com/docs/firestore/ttl).
+
+## 5. Hosted HTTPS smoke runner (6.2b.6)
+
+The new local runner requires Node 24 and no new dependencies. It never creates Firebase projects, changes IAM, enables flags or writes portfolio data. It accepts only exact HTTPS staging origins (hostnames must contain a staging label), a separate Firebase project ID containing staging, and an explicit synthetic-only acknowledgement for authenticated checks. It never follows redirects or sends tokens to the issuer or the LTC frontend. Use a controlled staging deployment with upstream WAF and appropriate access protection before testing. If Vercel authentication blocks the API, arrange a test-only access policy before running; do not weaken production protection or share bypass secrets with assistants.
+
+Set these non-secret values in a local shell, replacing placeholders with the actual isolated fixture values:
+
+```sh
+export LTC_SMOKE_LITA_ORIGIN=https://lita-mcp-staging.example
+export LTC_SMOKE_LTC_ORIGIN=https://ltc-mcp-staging.example
+export LTC_SMOKE_FIREBASE_PROJECT=ltc-staging-fixture
+node scripts/mcp-hosted-smoke.mjs disabled
+```
+
+The disabled mode requires no credentials and verifies that metadata, MCP POST and consent POST are inaccessible (404). After the separately reviewed preview setup and flags are enabled, create two synthetic users with exactly one position each: A has USD 101.25, B has ARS 202.50 and name MCP synthetic B, institution Fixture institution. A grants portfolio:read + portfolio:amounts, B grants portfolio:read + portfolio:names to the same registered test client. Obtain Firebase ID tokens for each fixture user and separate OAuth access tokens through the existing consent flow. Supply four short-lived credentials via local environment variables LTC_SMOKE_FIREBASE_A, LTC_SMOKE_FIREBASE_B, LTC_SMOKE_OAUTH_A, LTC_SMOKE_OAUTH_B. Do not commit them, put them in a shell history, paste them into chat, or run secret-bearing tests on PR workflows. Set LTC_SMOKE_SYNTHETIC_ONLY=yes, LTC_SMOKE_ISSUER to the exact discovery issuer including its slash if applicable, and LTC_SMOKE_CLIENT_ID to the registered fixture client ID.
+
+```sh
+node scripts/mcp-hosted-smoke.mjs enabled
+# Optional: explicitly revoke only fixture A's consent, then verify A's
+# token is denied and B remains unaffected. Reauthorize A before repeating.
+LTC_SMOKE_ALLOW_REVOKE=yes node scripts/mcp-hosted-smoke.mjs revoke
+unset LTC_SMOKE_FIREBASE_A LTC_SMOKE_FIREBASE_B LTC_SMOKE_OAUTH_A LTC_SMOKE_OAUTH_B
+```
+
+Reports contain static check names and statuses only. The enabled runner verifies resource metadata, missing/invalid tokens, origin rejection, both authenticated consents, initialization and read-only tool discovery, exact synthetic balances/names by scope, native currency summaries, field allowlist, and rejection of arbitrary UID. Revocation is opt-in. Local JWT claim decoding is only a safety guard; server authentication is what validates signatures. This runner does not itself perform the browser OAuth code exchange, provision services, verify IAM, load-test the rate limit, or support protected-preview bypass credentials. Those are separate acceptance steps. Automated PR tests use mock HTTP responses and do not require secrets. A passing mock runner test is not a passing hosted smoke test.
+
+Cost gate: [Firestore pricing](https://firebase.google.com/docs/firestore/pricing) allows only one free database per project, so the two named databases and TTL operations require a billing review. [Vercel WAF rate limiting](https://vercel.com/docs/vercel-firewall/vercel-waf/rate-limiting) is plan-limited; review the available rule and use a host/path-scoped rule for only the isolated preview before activation. No cloud resources or billing changes are performed by this script.

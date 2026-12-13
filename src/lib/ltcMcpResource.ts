@@ -1,3 +1,4 @@
+import {parseScenarioArgs,scenarioResult,scenarioProperties} from './ltcMcpScenario.ts'
 import {createSign} from 'node:crypto'
 import {liveAnalytics} from './ltcMcpAnalytics.ts'
 
@@ -138,6 +139,7 @@ export async function serviceAccessToken(config:Config,credential:string|undefin
  return data.access_token
 }
 export const TOOLS=[
+ {name:'portfolio_scenario',description:'Hypothetical same-currency investment allocation or rate changes. Requires amounts. First call mode=list with currency; then use returned revision and asset aliases. Explicit costs required. No execution or writes.',inputSchema:{type:'object',properties:scenarioProperties,required:['mode','currency'],additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}},
  {name:'portfolio_performance',description:'Reconciled recorded-period XIRR, TWR and annualized TWR per current position. Optional hypothetical effective annual benchmark in native currency. Requires explicit history and amounts permissions.',inputSchema:{type:'object',properties:{benchmarkAnnualPct:{type:'number',minimum:-100,maximum:10000}},additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}},
  {name:'portfolio_history',description:'Recorded movements and reconciled periods of current positions; requires explicit history and amounts permissions. Paginated observations are unverified inputs; no historical return percentage.',inputSchema:{type:'object',properties:{offset:{type:'integer',minimum:0,maximum:1000},limit:{type:'integer',minimum:1,maximum:50}},additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}},
  {name:'portfolio_analytics',description:'Current recorded rate comparability, gross projections, liquidity, concentration and data quality by native currency; no historical returns or market quotes.',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}},
@@ -145,17 +147,19 @@ export const TOOLS=[
  {name:'portfolio_positions',description:'List current registered positions with bounded pagination and granted fields.',inputSchema:{type:'object',properties:{currency:{type:'string',pattern:'^[A-Z]{3,5}$'},offset:{type:'integer',minimum:0,maximum:200},limit:{type:'integer',minimum:1,maximum:20}},additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false}}
 ]
 export function parseTool(name:unknown,args:unknown){
- if(name!=='portfolio_summary'&&name!=='portfolio_positions'&&name!=='portfolio_analytics'&&name!=='portfolio_history'&&name!=='portfolio_performance')throw Error('Unknown tool')
+ if(name!=='portfolio_summary'&&name!=='portfolio_positions'&&name!=='portfolio_analytics'&&name!=='portfolio_history'&&name!=='portfolio_performance'&&name!=='portfolio_scenario')throw Error('Unknown tool')
  if(!obj(args))throw Error('Invalid arguments')
+ if(name==='portfolio_scenario')return {name,currency:null,offset:0,limit:20,benchmarkAnnualPct:null,scenario:parseScenarioArgs(args)}
  if(Object.keys(args).some(k=>!(name==='portfolio_positions'?['currency','offset','limit']:name==='portfolio_history'?['offset','limit']:name==='portfolio_performance'?['benchmarkAnnualPct']:[]).includes(k)))throw Error('Unexpected argument')
  if(args.currency!==undefined&&!currency(args.currency))throw Error('Invalid currency')
  if(args.benchmarkAnnualPct!==undefined&&(typeof args.benchmarkAnnualPct!=='number'||!Number.isFinite(args.benchmarkAnnualPct)||args.benchmarkAnnualPct< -100||args.benchmarkAnnualPct>10000))throw Error('Invalid benchmark')
  const offset=args.offset===undefined?0:args.offset,limit=args.limit===undefined?20:args.limit
  if(!Number.isInteger(offset)||Number(offset)<0||Number(offset)>(name==='portfolio_history'?1000:200)||!Number.isInteger(limit)||Number(limit)<1||Number(limit)>(name==='portfolio_history'?50:20))throw Error('Invalid pagination')
- return {name,currency:currency(args.currency),offset:Number(offset),limit:Number(limit),benchmarkAnnualPct:typeof args.benchmarkAnnualPct==='number'?args.benchmarkAnnualPct:null}
+ return {name,currency:currency(args.currency),offset:Number(offset),limit:Number(limit),benchmarkAnnualPct:typeof args.benchmarkAnnualPct==='number'?args.benchmarkAnnualPct:null,scenario:null}
 }
 export function toolResult(positions:Position[],grant:Grant,parsed:ReturnType<typeof parseTool>){
  if(parsed.name==='portfolio_history'||parsed.name==='portfolio_performance')throw Error('HISTORY_REQUIRES_SEPARATE_READ')
+ if(parsed.name==='portfolio_scenario'){if(!parsed.scenario)throw Error('INVALID_SCENARIO');return scenarioResult(positions,grant,parsed.scenario)}
  if(parsed.name==='portfolio_analytics')return liveAnalytics(positions,grant)
  const base={source:'live registered LTC positions; not market verified',readAt:new Date().toISOString(),privacy:{amounts:grant.scopes.includes('portfolio:amounts'),names:grant.scopes.includes('portfolio:names')},interpretation:'Do not combine currencies. Null is unavailable or withheld. These are recorded balances and rates, not audited returns.'}
  if(parsed.name==='portfolio_positions'){

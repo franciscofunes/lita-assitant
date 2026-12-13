@@ -1,3 +1,4 @@
+import {canReadScenario} from '@/lib/ltcMcpScenario'
 import {performanceResult} from '@/lib/ltcMcpPerformance'
 import {canReadHistory,readHistory,historyResult} from '@/lib/ltcMcpHistory'
 import {createRateLimiter} from '@/lib/ltcMcpRate'
@@ -58,7 +59,7 @@ export async function POST(req:Request){
  if(body.method==='ping')return rpc(id,{})
  if(body.method==='tools/list'){
   if(params!==undefined&&(!params||typeof params!=='object'||Array.isArray(params)||Object.keys(params).some(k=>k!=='_meta')))return error(id,-32602,'Invalid list arguments')
-  return rpc(id,{tools:TOOLS.filter(t=>!['portfolio_history','portfolio_performance'].includes(t.name)||canReadHistory(grant!))})
+  return rpc(id,{tools:TOOLS.filter(t=>(!['portfolio_history','portfolio_performance'].includes(t.name)||canReadHistory(grant!))&&(t.name!=='portfolio_scenario'||canReadScenario(grant!)))})
  }
  if(body.method!=='tools/call')return error(id,-32601,'Method not found')
  let parsed:ReturnType<typeof parseTool>
@@ -66,6 +67,7 @@ export async function POST(req:Request){
   if(!params||typeof params!=='object'||Array.isArray(params)||Object.keys(params).some(k=>!['name','arguments','_meta'].includes(k)))throw Error()
   parsed=parseTool(params.name,params.arguments===undefined?{}:params.arguments)
  }catch{return error(id,-32602,'Invalid tool or arguments')}
+ if(parsed.name==='portfolio_scenario'&&!canReadScenario(grant))return empty(403)
  if((parsed.name==='portfolio_history'||parsed.name==='portfolio_performance')&&!canReadHistory(grant))return empty(403)
  try{
   const tool=await rate('mcp-tool',grant.uid)
@@ -76,7 +78,7 @@ export async function POST(req:Request){
   const store=consentStore(config,access)
   const before=await store.get(grant.uid,grant.clientId)
   if(!consentAllows(before?.consent??null,grant,config))return empty(403)
-  const data=parsed.name==='portfolio_performance'?performanceResult(await readHistory(config,grant,access),grant,parsed.benchmarkAnnualPct):parsed.name==='portfolio_history'?historyResult(await readHistory(config,grant,access),grant,parsed.offset,parsed.limit):toolResult(await readPositions(config,grant,access,fetch,parsed.name==='portfolio_analytics'),grant,parsed)
+  const data=parsed.name==='portfolio_performance'?performanceResult(await readHistory(config,grant,access),grant,parsed.benchmarkAnnualPct):parsed.name==='portfolio_history'?historyResult(await readHistory(config,grant,access),grant,parsed.offset,parsed.limit):toolResult(await readPositions(config,grant,access,fetch,parsed.name==='portfolio_analytics'||parsed.name==='portfolio_scenario'),grant,parsed)
   const after=await store.get(grant.uid,grant.clientId)
   if(!after||after.updateTime!==before?.updateTime||!consentAllows(after.consent,grant,config))return empty(403)
   return rpc(id,{content:[{type:'text',text:JSON.stringify(data)}],isError:false})

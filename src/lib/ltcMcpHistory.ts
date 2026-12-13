@@ -8,8 +8,9 @@ const date=(v:unknown)=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{
 const type=(v:unknown)=>typeof v==='string'&&['deposit','withdrawal','earning','mixed','valuation','adjustment','unclassified'].includes(v)?v:'unclassified'
 export const canReadHistory=(grant:Grant)=>['portfolio:read','portfolio:amounts','portfolio:history'].every(s=>grant.scopes.includes(s as Grant['scopes'][number]))
 function field(f:unknown,k:string):unknown{
- if(!obj(f)||!obj(f[k]))return null
+ if(!obj(f))return null
  const v=f[k]
+ if(!obj(v))return null
  if(typeof v.stringValue==='string')return v.stringValue
  if(typeof v.timestampValue==='string')return v.timestampValue
  if(typeof v.doubleValue==='number')return finite(v.doubleValue)

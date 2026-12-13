@@ -95,3 +95,19 @@ test('malformed or duplicate history scope sets cannot create, reuse or exchange
   assert.throws(()=>consentSession(good,grant.uid,grant.clientId,scopes,config,102),/OWNER_CONSENT_REQUIRED/)
  }
 })
+
+
+test('malformed Firestore field values are ignored without trusting their shape',async()=>{
+ const fetcher=async(url)=>{
+  const collection=url.pathname.split('/').at(-1)
+  return Response.json({documents:collection==='portfolioPositions'?[doc(collection,position.id,{currency:str('USD'),balance:null,category:[],trackingMode:17,name:'untrusted'})]:[doc(collection,'fixture-row',{positionId:str(position.id),currency:str('USD'),balance:{integerValue:'not-a-number'},capturedAt:[],confirmedEarning:false})]})
+ }
+ const result=await readHistory(config,grant,'fixture',fetcher)
+ assert.equal(result.positions[0].balance,null)
+ assert.equal(result.positions[0].category,null)
+ assert.equal(result.positions[0].trackingMode,null)
+ assert.equal(result.rows[0].balance,null)
+ assert.equal(result.rows[0].capturedAt,null)
+ assert.equal(result.rows[0].confirmedEarning,null)
+ assert.equal(historyResult(result,grant).positions[0].periodGain,null)
+})

@@ -3,7 +3,7 @@ import {liveAnalytics} from './ltcMcpAnalytics.ts'
 
 export const SCOPES=['portfolio:read','portfolio:amounts','portfolio:names','portfolio:history'] as const
 export type Scope=typeof SCOPES[number]
-export const validScopeSet=(scopes:readonly Scope[])=>scopes.includes('portfolio:read')&&(!scopes.includes('portfolio:history')||scopes.includes('portfolio:amounts'))
+export const validScopeSet=(scopes:readonly Scope[])=>Array.isArray(scopes)&&new Set(scopes).size===scopes.length&&scopes.every(s=>SCOPES.includes(s))&&scopes.includes('portfolio:read')&&(!scopes.includes('portfolio:history')||scopes.includes('portfolio:amounts'))
 export type Config={resource:string,issuer:string,introspection:string,clientId:string,clientSecret:string,allowedClientIds:string[],project:string,allowedOrigins:string[],consentDatabase?:string,provider?:'ory',oryIntrospectionToken?:string}
 export type Grant={uid:string,scopes:Scope[],clientId:string,issuedAt:number,consentGeneration?:string}
 type Json=Record<string,unknown>

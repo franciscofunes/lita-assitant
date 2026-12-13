@@ -38,7 +38,7 @@ export function inspectChallenge(raw:unknown,phase:Phase,uid:string,config:Confi
  return {clientId:raw.client.client_id,scopes}
 }
 export function consentSession(c:Consent|null,uid:string,clientId:string,scopes:Scope[],config:Config,now=Math.floor(Date.now()/1000)){
- if(!c||c.revoked||c.uid!==uid||c.clientId!==clientId||c.issuer!==config.issuer||c.resource!==config.resource||c.expiresAt<=now||c.grantedAt>now||!c.generation||!scopes.every(s=>c.scopes.includes(s)))throw Error('OWNER_CONSENT_REQUIRED')
+ if(!c||!validScopeSet(c.scopes)||!validScopeSet(scopes)||c.revoked||c.uid!==uid||c.clientId!==clientId||c.issuer!==config.issuer||c.resource!==config.resource||c.expiresAt<=now||c.grantedAt>now||!c.generation||!scopes.every(s=>c.scopes.includes(s)))throw Error('OWNER_CONSENT_REQUIRED')
  return {grant_scope:scopes,grant_access_token_audience:[config.resource],remember:false,session:{access_token:{firebase_uid:uid,ltc_consent_generation:c.generation}}}
 }
 export function issuerRedirect(raw:unknown,config:Config){

@@ -30,16 +30,16 @@ export function parseConsentAction(value:unknown,config:Config){
 }
 export function makeConsent(uid:string,clientId:string,scopes:Scope[],config:Config,now=Math.floor(Date.now()/1000)):Consent{
  consentPath(uid,clientId)
- if(!config.allowedClientIds.includes(clientId)||!scopes.includes('portfolio:read')||scopes.some(s=>!SCOPES.includes(s)))throw Error('INVALID_SCOPE')
+ if(!config.allowedClientIds.includes(clientId)||!validScopeSet(scopes))throw Error('INVALID_SCOPE')
  return {uid,clientId,issuer:config.issuer,resource:config.resource,scopes,grantedAt:now,expiresAt:now+TTL,revoked:false,generation:randomBytes(32).toString('hex')}
 }
 export function consentAllows(consent:Consent|null,grant:Grant,config:Config,now=Math.floor(Date.now()/1000)){
- return !!consent&&!consent.revoked&&consent.uid===grant.uid&&consent.clientId===grant.clientId&&
+ return !!consent&&validScopeSet(consent.scopes)&&validScopeSet(grant.scopes)&&!consent.revoked&&consent.uid===grant.uid&&consent.clientId===grant.clientId&&
  consent.issuer===config.issuer&&consent.resource===config.resource&&consent.expiresAt>now&&
  (config.provider==='ory'?!!consent.generation&&consent.generation===grant.consentGeneration&&consent.grantedAt<=grant.issuedAt:consent.grantedAt<grant.issuedAt)&&grant.issuedAt<=now&&grant.scopes.every(s=>consent.scopes.includes(s))
 }
 export function publicConsent(c:Consent|null,clientId:string,config:Config,now=Math.floor(Date.now()/1000)){
- const active=!!c&&!c.revoked&&c.expiresAt>now&&c.issuer===config.issuer&&c.resource===config.resource
+ const active=!!c&&validScopeSet(c.scopes)&&!c.revoked&&c.expiresAt>now&&c.issuer===config.issuer&&c.resource===config.resource
  return {clientId,active,scopes:active?c!.scopes:[],expiresAt:active?c!.expiresAt:null}
 }
 export function consentStore(config:Config,access:string,request:typeof fetch=fetch){

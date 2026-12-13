@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readHistory,historyResult,canReadHistory} from '../src/lib/ltcMcpHistory.ts'
 import {remoteConfig,grantFromIntrospection,metadata,parseTool,TOOLS,toolResult} from '../src/lib/ltcMcpResource.ts'
-import {parseConsentAction,makeConsent,consentAllows} from '../src/lib/ltcMcpConsent.ts'
+import {parseConsentAction,makeConsent,consentAllows,publicConsent} from '../src/lib/ltcMcpConsent.ts'
+import {consentSession} from '../src/lib/ltcMcpOry.ts'
 const grant={uid:'fixture-a',clientId:'fixture-client',issuedAt:101,scopes:['portfolio:read','portfolio:amounts','portfolio:history']}
 const config=remoteConfig({LTC_MCP_ENABLED:'true',LTC_MCP_RESOURCE:'https://lita.example/api/ltc/mcp',LTC_MCP_ISSUER:'https://auth.example',LTC_MCP_INTROSPECTION_URL:'https://auth.example/introspect',LTC_MCP_INTROSPECTION_CLIENT_ID:'resource',LTC_MCP_INTROSPECTION_CLIENT_SECRET:'secret',LTC_MCP_ALLOWED_CLIENT_IDS:'fixture-client',FIREBASE_PROJECT_ID:'fixture-project'})
 const position={id:'PRIVATE-POSITION',currency:'USD',balance:1190,category:'Cuenta remunerada',trackingMode:'DAILY_RATE',name:'PRIVATE-NAME',institution:'PRIVATE-BANK'}
@@ -81,4 +82,16 @@ test('pagination cap and cross-owner documents fail closed instead of calculatin
  assert.equal(parseTool('portfolio_history',{offset:10,limit:50}).limit,50)
  assert.equal(TOOLS.find(t=>t.name==='portfolio_history').annotations.readOnlyHint,true)
  assert.throws(()=>toolResult([],grant,parseTool('portfolio_history',{})),/HISTORY_REQUIRES_SEPARATE_READ/)
+})
+
+test('malformed or duplicate history scope sets cannot create, reuse or exchange a consent',()=>{
+ const good=makeConsent(grant.uid,grant.clientId,grant.scopes,config,100)
+ for(const scopes of [['portfolio:read','portfolio:history'],['portfolio:read','portfolio:amounts','portfolio:history','portfolio:history'],['portfolio:read','portfolio:unknown']]){
+  assert.throws(()=>makeConsent(grant.uid,grant.clientId,scopes,config,100),/INVALID_SCOPE/)
+  const bad={...good,scopes}
+  assert.equal(consentAllows(bad,{...grant,scopes},config,102),false)
+  assert.equal(publicConsent(bad,grant.clientId,config,102).active,false)
+  assert.throws(()=>consentSession(bad,grant.uid,grant.clientId,scopes,config,102),/OWNER_CONSENT_REQUIRED/)
+  assert.throws(()=>consentSession(good,grant.uid,grant.clientId,scopes,config,102),/OWNER_CONSENT_REQUIRED/)
+ }
 })

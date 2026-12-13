@@ -54,3 +54,37 @@ LTC build variables: set the existing REACT_APP_* Firebase configuration to the 
 No provisioning, billing, secret changes, IAM/rules deployment, real client connection or live staging QA was performed by this PR. If any of these gates fails, set all feature flags false in the preview and redeploy; remove fixture credentials and delete only the explicitly designated disposable environment when finished.
 
 [Vercel branch-specific variables](https://vercel.com/docs/environment-variables/manage-across-environments) · [Ory OAuth custom consent](https://www.ory.com/docs/oauth2-oidc/custom-login-consent/flow).
+
+## 4. Distributed quota database (6.2b.5)
+
+Remote POST handlers now require a third, staging-only named database `mcp-rate-staging`. It must have deny-all client rules and a dedicated quota service account restricted by database-level IAM to get/create/update quota documents. Verify the account cannot read or write the financial default database or the consent database. Do not reuse the consent, financial reader, or notification service account. The code rejects identical credential emails where configured, but real IAM isolation must still be tested. Provisioning another named database and TTL may require billing; review quotas and costs before creating it. No Redis subscription is required.
+
+Preview-only variables:
+
+| Variable | Required value |
+| --- | --- |
+| LTC_MCP_RATE_DATABASE | mcp-rate-staging |
+| LTC_MCP_RATE_SERVICE_ACCOUNT_JSON | dedicated quota writer credential for the fixture project |
+| LTC_MCP_RATE_HMAC_KEY | random 32-byte secret encoded as 64 lowercase hex characters |
+
+Generate the secret locally with `openssl rand -hex 32` and enter it directly in the protected preview environment. Do not print or share it in chat/logs. Keep it stable across deployments; rotating it changes bucket keys and resets the current counters. Never reuse production credentials. Add a Firestore TTL policy for collection group `ltcMcpRate`, field `expiresAt`, in the quota database only. TTL cleanup is asynchronous and billable where applicable; it does not determine whether a quota window is active. Counters expire seven days after their last counted minute. Only pseudonymous HMAC document IDs, window, count and expiry are stored. No bearer token, client IP, raw UID, challenge, scope or financial value is persisted.
+
+### Fixed UTC-minute staging budgets
+
+| Bucket | Requests/minute |
+| --- | ---: |
+| MCP POST, globally before introspection | 60 |
+| Consent POST, globally before Firebase verification | 30 |
+| Ory POST, globally before Firebase verification | 30 |
+| MCP requests per verified owner (all registered clients combined) | 30 |
+| Financial tool calls per verified owner | 10 |
+| Consent list per verified owner | 15 |
+| Consent authorize per verified owner | 5 |
+| Consent revoke per verified owner | 15 |
+| Ory login/consent requests per verified owner | 20 |
+
+Every counted request consumes its budget before performing the corresponding work; failed or rejected requests are not refunded. HTTP 429 includes Retry-After in seconds. Missing/malformed storage, missing credentials, ambiguous writes or exhausted CAS retries fail closed with HTTP 503. Fixed-window boundaries can allow two bursts across adjacent minutes. Firestore's atomic updateTime/exists preconditions prevent lost updates across Vercel instances. Four bounded retries address explicit conflicts, not unknown commit outcomes. There is no process-local fallback. Ory and consent browsers can read Retry-After via CORS. Metadata discovery, OPTIONS and unsupported GET/DELETE are not counted, and return no portfolio data.
+
+The pre-authentication budgets deliberately use fixed global keys instead of untrusted IP or token values, avoiding arbitrary document creation. A hostile caller can nevertheless exhaust the shared budget and temporarily block other users, including revocation; keep staging private/controlled, enforce Vercel or upstream WAF limits before the function, and use the existing emergency disable flags or upstream token revocation if the UI is unavailable. The limiter itself still consumes Google OAuth and Firestore calls; it is not a DDoS/cost shield. No public access or production activation is approved by these changes. Before onboarding, test a real quota database with concurrent requests across separate instances, validate TTL and IAM isolation, and confirm upstream throttling and emergency revocation. The CI tests use simulated Firestore preconditions, not actual deployed infrastructure.
+
+References: [Firestore conditional patch](https://cloud.google.com/firestore/docs/reference/rest/v1/projects.databases.documents/patch), [Firestore TTL](https://firebase.google.com/docs/firestore/ttl).

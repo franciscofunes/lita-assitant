@@ -1,3 +1,4 @@
+import {createRateLimiter} from '@/lib/ltcMcpRate'
 import {stagingGate} from '@/lib/ltcMcpStaging'
 import {remoteConfig,introspect,boundedJson,readOnlyAccessToken,readPositions,TOOLS,parseTool,toolResult} from '@/lib/ltcMcpResource'
 import {consentConfig,consentStore,consentAllows} from '@/lib/ltcMcpConsent'
@@ -23,9 +24,19 @@ export async function POST(req:Request){
  const origin=req.headers.get('origin')
  if(origin!==null&&!config.allowedOrigins.includes(origin))return empty(403)
  const challenge='Bearer resource_metadata="'+resource.origin+'/.well-known/oauth-protected-resource/api/ltc/mcp"'
+ let rate:Awaited<ReturnType<typeof createRateLimiter>>
+ try{
+  rate=await createRateLimiter(config)
+  const entry=await rate('mcp-entry')
+  if(!entry.allowed)return empty(429,{'Retry-After':String(entry.retryAfter)})
+ }catch{return empty(503)}
  let grant:Awaited<ReturnType<typeof introspect>>
  try{grant=await introspect(req.headers.get('authorization'),config)}catch{return empty(503)}
  if(!grant)return empty(401,{'WWW-Authenticate':challenge+', error="invalid_token"'})
+ try{
+  const owner=await rate('mcp-owner',grant.uid)
+  if(!owner.allowed)return empty(429,{'Retry-After':String(owner.retryAfter)})
+ }catch{return empty(503)}
  if(!req.headers.get('content-type')?.toLowerCase().startsWith('application/json'))return empty(415)
  let body:any
  try{body=await boundedJson(req,65536)}catch{return error(null,-32700,'Invalid or oversized JSON',400)}
@@ -53,9 +64,10 @@ export async function POST(req:Request){
   if(!params||typeof params!=='object'||Array.isArray(params)||Object.keys(params).some(k=>!['name','arguments','_meta'].includes(k)))throw Error()
   parsed=parseTool(params.name,params.arguments===undefined?{}:params.arguments)
  }catch{return error(id,-32602,'Invalid tool or arguments')}
- // In production enforce a durable per-grant gateway limit before enabling.
- // Warm-instance limit is only a secondary protection, not distributed.
- if(!allowRead(grant.uid))return empty(429,{'Retry-After':'60'})
+ try{
+  const tool=await rate('mcp-tool',grant.uid)
+  if(!tool.allowed)return empty(429,{'Retry-After':String(tool.retryAfter)})
+ }catch{return empty(503)}
  try{
   const access=await readOnlyAccessToken(config)
   const store=consentStore(config,access)
@@ -67,14 +79,4 @@ export async function POST(req:Request){
   const data=toolResult(positions,grant,parsed)
   return rpc(id,{content:[{type:'text',text:JSON.stringify(data)}],isError:false})
  }catch{return rpc(id,{content:[{type:'text',text:'Portfolio unavailable or exceeds the preview limits.'}],isError:true})}
-}
-const hits=new Map<string,{window:number,count:number}>()
-function allowRead(uid:string){
- const window=Math.floor(Date.now()/60000)
- if(hits.size>=500)for(const [key,value] of Array.from(hits.entries()))if(value.window!==window)hits.delete(key)
- const existing=hits.get(uid)
- if(!existing&&hits.size>=500)return false
- const count=existing?.window===window?existing.count:0
- if(count>=10)return false
- hits.set(uid,{window,count:count+1});return true
 }

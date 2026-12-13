@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'src/lib/ltcMcpResource.ts'
+      - 'src/lib/ltcMcpRate.ts'
+      - 'tests/ltc-mcp-rate.test.mjs'
       - 'src/lib/ltcMcpStaging.ts'
       - 'tests/ltc-mcp-staging.test.mjs'
       - 'src/lib/ltcMcpConsent.ts'
@@ -28,5 +30,5 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-      - run: node --test tests/ltc-mcp-resource.test.mjs tests/ltc-mcp-consent.test.mjs tests/ltc-mcp-ory.test.mjs tests/ltc-mcp-staging.test.mjs
+      - run: node --test tests/ltc-mcp-resource.test.mjs tests/ltc-mcp-consent.test.mjs tests/ltc-mcp-ory.test.mjs tests/ltc-mcp-staging.test.mjs tests/ltc-mcp-rate.test.mjs
       - run: npm ci --ignore-scripts --no-audit --no-fund && npm run build

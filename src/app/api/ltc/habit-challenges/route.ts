@@ -5,13 +5,14 @@ import {getProviderAttemptOrder,resolveProviderAuthToken} from '@/lib/aiProvider
 import {scoreChallenge,judgeInstruction,awardId,needsHabitAwardWriter,readHabitAwardFields,isSensitiveHabitTopic} from '@/lib/habitScoring'
 import {habitProgressStore} from '@/lib/habitProgress'
 import {parseChallengeRequest,modelText,Challenge,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,noveltyReviewPrompt,parseNoveltyReview,knowledgeEvidence,knowledgeReviewPrompt,buildKnowledgeReview,selectSpacedReview,extractPersistentKnowledge,persistentKnowledgeReview,mergeKnowledgeReviews,selectLearningRecommendation,crossHabitConcepts,habitProviderOptions,runHabitProviderRecovery,habitGenerationPrompt,habitGenerationMessages} from '@/lib/habitChallenges'
+import {createHabitTelemetry} from '@/lib/habitTelemetry'
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
 export const maxDuration=60
 const hits=new Map<string,number[]>()
 const pending=new Set<string>()
 const headers=(origin:string)=>({'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type','Cache-Control':'private, no-store',Vary:'Origin','X-Content-Type-Options':'nosniff'})
-const json=(origin:string,status:number,body:object)=>new Response(JSON.stringify(body),{status,headers:{...headers(origin),'Content-Type':'application/json'}})
+const responseJson=(origin:string,status:number,body:object)=>new Response(JSON.stringify(body),{status,headers:{...headers(origin),'Content-Type':'application/json'}})
 export async function OPTIONS(req:NextRequest){
  const origin=req.headers.get('origin')||''
  return isAllowedLtcAdviceOrigin(origin)?new Response(null,{status:204,headers:headers(origin)}):new Response(null,{status:403})
@@ -24,13 +25,15 @@ export async function POST(req:NextRequest){
  if(!isAllowedLtcAdviceOrigin(origin))return new Response(null,{status:403})
  const authorization=req.headers.get('authorization')
  let uid:string
- try{uid=await verifyLtcFirebaseToken(authorization)}catch{return json(origin,401,{error:'Sesión inválida.'})}
+ try{uid=await verifyLtcFirebaseToken(authorization)}catch{return responseJson(origin,401,{error:'Sesión inválida.'})}
  let input:ReturnType<typeof parseChallengeRequest>
  try{
   if(Number(req.headers.get('content-length')||0)>12000)throw Error()
   const raw=await req.text();if(new TextEncoder().encode(raw).byteLength>12000)throw Error()
   input=parseChallengeRequest(JSON.parse(raw))
- }catch{return json(origin,400,{error:'Solicitud inválida.'})}
+ }catch{return responseJson(origin,400,{error:'Solicitud inválida.'})}
+ const telemetry=createHabitTelemetry(input.action)
+ const json=(origin:string,status:number,body:object)=>{const response=responseJson(origin,status,body);telemetry.finish(status);return response}
  const now=Date.now(),recent=(hits.get(uid)||[]).filter(t=>now-t<60000)
  if(hits.size>=500)for(const [key,times] of Array.from(hits.entries())){if(!times.some(t=>now-t<60000))hits.delete(key)}
  if(recent.length>=8||(hits.size>=500&&!hits.has(uid)))return json(origin,429,{error:'Demasiadas consultas. Intentá más tarde.'})
@@ -68,9 +71,9 @@ export async function POST(req:NextRequest){
    }catch{console.warn('[habit-challenges] server award read unavailable')}
    return json(origin,200,{challenge,awardStatus:'unavailable'})
   }
-  if(input.action==='open'&&existing)return respond(existing)
+  if(input.action==='open'&&existing){telemetry.markCacheHit();return await respond(existing)}
   if(input.action==='evaluate'&&!existing)return json(origin,409,{error:'Primero generá la pregunta.'})
-  if(existing?.feedback)return respond(existing)
+  if(existing?.feedback){telemetry.markCacheHit();return await respond(existing)}
   if(input.gamify){
    const day=existing?.day||input.day
    // Current local date may differ from UTC by one day. Never award arbitrary historical or future entries.
@@ -131,17 +134,18 @@ export async function POST(req:NextRequest){
   const providers=getProviderAttemptOrder()
   if(!providers.length)console.warn('[habit-challenges] no configured providers')
   await runHabitProviderRecovery(providers,now+40000,async(provider,budget)=>{
+   telemetry.providerAttempt(provider)
    const logFailure=(stage:string,status?:number)=>console.warn('[habit-challenges] provider attempt failed',{provider:provider.id,action:input.action,stage,...(status!==undefined?{status}:{})})
    try{
-    const token=await resolveProviderAuthToken(provider);if(!token){logFailure('auth');return false}
+    const token=await resolveProviderAuthToken(provider);if(!token){telemetry.providerFailure(provider,'auth');logFailure('auth');return false}
     const generationOptions=habitProviderOptions(provider)
     let knowledgeReview:ReturnType<typeof buildKnowledgeReview>=[]
     // Only educational question generation, never the XP write path. Reconstruct
     // from saved answers so deletion/opt-out takes effect without a new store.
     if(evidence.length&&budget.timeout(5000)>=1500){
      try{
-      const result=await fetch(provider.baseUrl+'/chat/completions',{method:'POST',headers:{...provider.headers,Authorization:'Bearer '+token,'Content-Type':'application/json'},signal:AbortSignal.timeout(budget.timeout(5000)),body:JSON.stringify({model:provider.model,...generationOptions,messages:[{role:'system',content:knowledgeReviewPrompt},{role:'user',content:JSON.stringify({evidence})}],max_tokens:850,temperature:0})})
-      if(result.ok){const data=await result.json();knowledgeReview=buildKnowledgeReview(data.choices?.[0]?.message?.content,evidence).filter(item=>!isSensitiveHabitTopic(item.concept))}
+      const result=await telemetry.completion(provider,'knowledge_review',()=>fetch(provider.baseUrl+'/chat/completions',{method:'POST',headers:{...provider.headers,Authorization:'Bearer '+token,'Content-Type':'application/json'},signal:AbortSignal.timeout(budget.timeout(5000)),body:JSON.stringify({model:provider.model,...generationOptions,messages:[{role:'system',content:knowledgeReviewPrompt},{role:'user',content:JSON.stringify({evidence})}],max_tokens:850,temperature:0})}))
+      if(result.ok){const data=result.data;knowledgeReview=buildKnowledgeReview(data.choices?.[0]?.message?.content,evidence).filter(item=>!isSensitiveHabitTopic(item.concept))}
      }catch{/* optional formative review; preserve normal challenge generation */}
     }
     knowledgeReview=mergeKnowledgeReviews(durableReview,knowledgeReview)
@@ -174,35 +178,36 @@ export async function POST(req:NextRequest){
      const timeout=budget.draft()
      if(!timeout)break
      try{
-      const result=await fetch(provider.baseUrl+'/chat/completions',{method:'POST',headers:{...provider.headers,Authorization:'Bearer '+token,'Content-Type':'application/json'},signal:AbortSignal.timeout(timeout),body:JSON.stringify({model:provider.model,...generationOptions,messages:habitGenerationMessages(prompt,modelContext,{knowledgeReview,spacedReview,learningRecommendation,connectedConcepts,attempt,rejectedOutput}),max_tokens:recordKnowledge?1100:900,temperature:input.action==='open'?0.7:0.5})})
+      const result=await telemetry.completion(provider,'generation',()=>fetch(provider.baseUrl+'/chat/completions',{method:'POST',headers:{...provider.headers,Authorization:'Bearer '+token,'Content-Type':'application/json'},signal:AbortSignal.timeout(timeout),body:JSON.stringify({model:provider.model,...generationOptions,messages:habitGenerationMessages(prompt,modelContext,{knowledgeReview,spacedReview,learningRecommendation,connectedConcepts,attempt,rejectedOutput}),max_tokens:recordKnowledge?1100:900,temperature:input.action==='open'?0.7:0.5})}))
       if(!result.ok){logFailure('http',result.status);break}
-      const data=await result.json()
+      const data=result.data
       const raw=data.choices?.[0]?.message?.content
-      const candidate=modelText(raw,outputKey)
+      let candidate:string
+      try{candidate=modelText(raw,outputKey)}catch(e){telemetry.decision(provider,'invalid_output');throw e}
       if(isRepeatedChallengeOutput(candidate,recentOutputs)){
-       repeated=true;rejectedOutput=candidate;continue
+       telemetry.decision(provider,'lexical_repeat');repeated=true;rejectedOutput=candidate;continue
       }
       // Review meaning separately, using the already selected provider and only
       // consent-scoped previous outputs. A review failure must not block a
       // useful response: the lexical guard still applies.
       if(recentOutputs.length&&budget.timeout(4000)>=1500){
        try{
-        const review=await fetch(provider.baseUrl+'/chat/completions',{method:'POST',headers:{...provider.headers,Authorization:'Bearer '+token,'Content-Type':'application/json'},signal:AbortSignal.timeout(budget.timeout(4000)),body:JSON.stringify({model:provider.model,...generationOptions,messages:[{role:'system',content:noveltyReviewPrompt(input.action)},{role:'user',content:JSON.stringify({candidate,previous:recentOutputs,...(input.action==='evaluate'?{question:existing?.question,answer:input.answer}:{})})}],max_tokens:250,temperature:0})})
+        const review=await telemetry.completion(provider,'novelty_review',()=>fetch(provider.baseUrl+'/chat/completions',{method:'POST',headers:{...provider.headers,Authorization:'Bearer '+token,'Content-Type':'application/json'},signal:AbortSignal.timeout(budget.timeout(4000)),body:JSON.stringify({model:provider.model,...generationOptions,messages:[{role:'system',content:noveltyReviewPrompt(input.action)},{role:'user',content:JSON.stringify({candidate,previous:recentOutputs,...(input.action==='evaluate'?{question:existing?.question,answer:input.answer}:{})})}],max_tokens:250,temperature:0})}))
         if(review.ok){
-         const reviewed=await review.json()
+         const reviewed=review.data
          if(parseNoveltyReview(reviewed.choices?.[0]?.message?.content)===true){
-          repeated=true;rejectedOutput=candidate;continue
+          telemetry.decision(provider,'semantic_repeat');repeated=true;rejectedOutput=candidate;continue
          }
         }
        }catch{/* optional reviewer failed; lexical guard remains active */}
       }
-      generated=candidate;rawEvaluation=raw;break
+      telemetry.decision(provider,'accepted');generated=candidate;rawEvaluation=raw;break
      }catch(e){logFailure(e instanceof Error&&['TimeoutError','AbortError'].includes(e.name)?'timeout':'invalid_or_network_output')}
      // On a failed draft, try the next configured provider before consuming
      // the remaining budget on the same provider (unless it is the only one).
      if(providers.length>1&&!rejectedOutput)break
     }
-   }catch{logFailure('provider_exception')}
+   }catch{telemetry.providerFailure(provider,'exception');logFailure('provider_exception')}
    return !!generated
   })
   if(!generated)return json(origin,503,{error:repeated?'Lita no encontró una devolución o pregunta suficientemente distinta. Reintentá; tu hábito sigue completado.':'Lita no está disponible. Tu hábito sigue completado.'})
@@ -212,13 +217,13 @@ export async function POST(req:NextRequest){
    const result=await progress.save(memory?{...challenge,...memory}:challenge,doc.updateTime,scoreChallenge(rawEvaluation,existing.mode,existing.title,existing.question))
    if(result.saved)return json(origin,200,{challenge:{...challenge,award:result.award,newlyAwarded:result.newlyAwarded}})
    const winner=await request('GET')
-   if(winner.ok){const saved=decode(await winner.json());if(saved.feedback)return respond(saved)}
+   if(winner.ok){const saved=decode(await winner.json());if(saved.feedback)return await respond(saved)}
    return json(origin,409,{error:'El desafío cambió. Volvé a abrirlo.'})
   }
   const write=await request('PATCH',doc?'?currentDocument.updateTime='+encodeURIComponent(doc.updateTime):'?currentDocument.exists=false',encode(challenge))
   if(write.status===409||write.status===412||write.status===400){
    const winner=await request('GET')
-   if(winner.ok){const saved=decode(await winner.json());if(input.action==='open'||saved.feedback)return respond(saved)}
+   if(winner.ok){const saved=decode(await winner.json());if(input.action==='open'||saved.feedback)return await respond(saved)}
   }
   if(!write.ok)return error(write.status)
   return json(origin,200,{challenge})

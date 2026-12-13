@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {parseChallengeRequest,challengePeriod,modelText,systemPrompt,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,learningProfileInstruction,noveltyReviewPrompt,parseNoveltyReview,knowledgeEvidence,buildKnowledgeReview,knowledgeReviewPrompt,knowledgeReviewInstruction,selectSpacedReview,spacedReviewInstruction,extractPersistentKnowledge,persistentKnowledgeReview,mergeKnowledgeReviews,persistentKnowledgeInstruction,selectLearningRecommendation,learningRecommendationInstruction,nextLearningStepInstruction,crossHabitConcepts,crossHabitInstruction} from '../src/lib/habitChallenges.ts'
+import {parseChallengeRequest,challengePeriod,modelText,systemPrompt,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,learningProfileInstruction,noveltyReviewPrompt,parseNoveltyReview,knowledgeEvidence,buildKnowledgeReview,knowledgeReviewPrompt,knowledgeReviewInstruction,selectSpacedReview,spacedReviewInstruction,extractPersistentKnowledge,persistentKnowledgeReview,mergeKnowledgeReviews,persistentKnowledgeInstruction,selectLearningRecommendation,learningRecommendationInstruction,nextLearningStepInstruction,crossHabitConcepts,crossHabitInstruction,habitProviderOptions,runHabitProviderRecovery} from '../src/lib/habitChallenges.ts'
 const base={action:'open',consent:true,habitId:'habit1',day:'2026-12-06',frequency:'weekly',mode:'auto',title:'Aprender algo nuevo'}
 test('weekly period is stable and crosses month boundaries',()=>{assert.equal(challengePeriod('2026-12-06','weekly'),'2026-11-30');assert.equal(parseChallengeRequest(base).period,'2026-11-30');assert.equal(challengePeriod('2026-12-07','weekly'),'2026-12-07')})
 test('rejects missing consent, invalid ID/date/mode and oversized answers',()=>{for(const patch of [{consent:false},{habitId:'../x'},{day:'2026-02-30'},{mode:'unknown'},{action:'evaluate',answer:'x'.repeat(2001)}])assert.throws(()=>parseChallengeRequest({...base,...patch}));assert.equal(parseChallengeRequest({...base,action:'evaluate',answer:' mi respuesta '}).answer,'mi respuesta')})
@@ -245,4 +245,36 @@ test('cross-habit bridge only exposes up to two verified positive concept labels
  assert.deepEqual(project(rows,'quiz',rec,input,'Medicación'),[])
  assert.deepEqual(project([row('Probabilidad'),row('Probabilidad','2026-12-05','misconception',{frequency:'weekly',period:'2026-11-30'})]),[])
  assert.match(crossHabitInstruction,/Si no hay conexión clara/)
+})
+
+test('habit feedback tries the next configured provider and stops after success',async()=>{
+ const visited=[]
+ const result=await runHabitProviderRecovery(['gateway','groq','openrouter'],40000,async(provider,budget)=>{
+  visited.push(provider);assert.equal(budget.draft(),12000)
+  return provider==='groq'
+ },()=>1000)
+ assert.equal(result,true)
+ assert.deepEqual(visited,['gateway','groq'])
+})
+test('habit recovery respects global deadline, provider count and draft cap',async()=>{
+ let now=1000;const visited=[]
+ assert.equal(await runHabitProviderRecovery(['first','second'],10000,async(provider,budget)=>{
+  visited.push(provider);assert.equal(budget.draft(),9000);now=9500
+  assert.equal(budget.draft(),0);return false
+ },()=>now),false)
+ assert.deepEqual(visited,['first'])
+ let drafts=0
+ await runHabitProviderRecovery(['a','b','c','d'],50000,async(_,budget)=>{
+  for(let i=0;i<3;i++)if(budget.draft())drafts++
+  return false
+ },()=>1000)
+ assert.equal(drafts,4)
+ const missing=[]
+ await runHabitProviderRecovery(['a','b','c','d'],50000,async(provider)=>{missing.push(provider);return false},()=>1000)
+ assert.deepEqual(missing,['a','b','c'])
+})
+test('habit completions use compatible Groq reasoning and gateway fallback settings',()=>{
+ assert.deepEqual(habitProviderOptions({id:'groq',model:'openai/gpt-oss-120b'}),{reasoning_effort:'low',reasoning_format:'hidden'})
+ assert.deepEqual(habitProviderOptions({id:'gateway',model:'x',fallbackModels:['y','z']}),{models:['y','z']})
+ assert.deepEqual(habitProviderOptions({id:'openrouter',model:'x',fallbackModels:['y']}),{})
 })

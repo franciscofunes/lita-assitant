@@ -1,0 +1,65 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {createHabitTelemetry,habitMetricTag} from '../src/lib/habitTelemetry.ts'
+import {parseMetricLines,summarizeMetrics} from '../scripts/habit-ai-report.mjs'
+const provider={id:'groq',model:'test/model',apiKey:'secret-never-log'}
+const other={id:'openrouter',model:'other/model'}
+const response=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json'}})
+const fixture=()=>{let now=100;const lines=[];const telemetry=createHabitTelemetry('evaluate',line=>lines.push(line),()=>now);return {telemetry,lines,advance:n=>{now+=n},rows:()=>parseMetricLines(lines.join('\n'))}}
+test('telemetry separates HTTP success from rejected and accepted drafts and counts optional review usage',async()=>{
+ const f=fixture(),t=f.telemetry;t.providerAttempt(provider)
+ const body={model:provider.model,choices:[{message:{content:'private answer never log'}}],usage:{prompt_tokens:100,completion_tokens:20,total_tokens:120}}
+ await t.completion(provider,'generation',async()=>{f.advance(300);return response(body)})
+ t.decision(provider,'lexical_repeat')
+ await t.completion(provider,'generation',async()=>{f.advance(400);return response(body)})
+ await t.completion(provider,'novelty_review',async()=>{f.advance(50);return response({...body,usage:{prompt_tokens:40,completion_tokens:5,total_tokens:45}})})
+ t.decision(provider,'accepted');t.finish(200);t.finish(200)
+ const rows=f.rows(),request=rows.find(r=>r.event==='request')
+ assert.equal(rows.filter(r=>r.event==='request').length,1)
+ assert.equal(request.durationMs,750);assert.equal(request.calls,3);assert.equal(request.drafts,2);assert.equal(request.lexicalRejected,1);assert.equal(request.accepted,1)
+ assert.equal(request.promptTokens,240);assert.equal(request.completionTokens,45);assert.equal(request.reportedTotalTokens,285);assert.equal(request.usageCompleteCalls,3)
+ assert.ok(!f.lines.join('').includes('private answer'));assert.ok(!f.lines.join('').includes(provider.apiKey))
+ const report=summarizeMetrics(rows,{groq:{'test/model':{inputPerMillion:1,outputPerMillion:2}}})
+ assert.equal(report.requests.generatedSuccesses,1)
+ assert.equal(report.providers[0].estimatedCostUsd,330/1e6)
+ assert.equal(report.providers[0].stages.generation.p95Ms,400)
+ assert.equal(report.providers[0].rejected,1)
+})
+test('failure, fallback and absent usage are distinct; unmatched model cost remains unknown',async()=>{
+ const f=fixture(),t=f.telemetry;t.providerAttempt(provider)
+ const failure=await t.completion(provider,'generation',async()=>response({error:'private upstream body'},429))
+ assert.equal(failure.ok,false)
+ await assert.rejects(t.completion(provider,'generation',async()=>{throw new DOMException('private timeout','TimeoutError')}))
+ await assert.rejects(t.completion(provider,'generation',async()=>new Response('invalid secret JSON')))
+ t.providerAttempt(other)
+ await t.completion(other,'generation',async()=>response({model:'different/model',usage:{prompt_tokens:50,completion_tokens:10}}))
+ t.decision(other,'accepted');t.finish(200)
+ const rows=f.rows(),calls=rows.filter(r=>r.event==='completion')
+ assert.deepEqual(calls.map(r=>r.outcome),['http_error','timeout','invalid_response','ok'])
+ assert.equal(calls[0].promptTokens,null);assert.equal(calls[3].modelMatched,false)
+ const report=summarizeMetrics(rows,{openrouter:{'other/model':{inputPerMillion:1,outputPerMillion:2}}})
+ assert.equal(report.requests.fallbackRequests,1)
+ assert.equal(report.providers[0].httpErrors,1);assert.equal(report.providers[0].timeouts,1)
+ assert.equal(report.providers[1].estimatedCostUsd,null);assert.equal(report.providers[1].unpricedCalls,1)
+ assert.ok(!f.lines.join('').includes('private'));assert.ok(!f.lines.join('').includes('secret'))
+})
+test('cached request reports no calls; logging failure cannot block completion',async()=>{
+ const f=fixture();f.telemetry.markCacheHit();f.telemetry.finish(200)
+ assert.equal(summarizeMetrics(f.rows()).requests.cacheHits,1)
+ assert.equal(summarizeMetrics(f.rows()).providers.length,0)
+ const t=createHabitTelemetry('open',()=>{throw Error('sink offline')})
+ assert.equal((await t.completion(provider,'generation',async()=>response({}))).ok,true)
+ assert.doesNotThrow(()=>t.finish(200))
+ assert.equal(parseMetricLines('noise\n'+habitMetricTag+' invalid\n'+habitMetricTag+' {"version":99}').length,0)
+})
+test('unknown token fields and gateway fallback never become fabricated cost',async()=>{
+ const f=fixture(),p={id:'gateway',model:'model-a',fallbackModels:['model-b']}
+ await f.telemetry.completion(p,'knowledge_review',async()=>response({model:'model-a',usage:{prompt_tokens:-1,completion_tokens:'25',total_tokens:30}}))
+ await f.telemetry.completion(p,'generation',async()=>response({model:'model-a',usage:{prompt_tokens:10,completion_tokens:5}}))
+ f.telemetry.finish(503)
+ const calls=f.rows().filter(r=>r.event==='completion')
+ assert.equal(calls[0].promptTokens,null);assert.equal(calls[0].completionTokens,null)
+ assert.equal(calls[1].modelMatched,false)
+ const report=summarizeMetrics(f.rows(),{gateway:{'model-a':{inputPerMillion:1,outputPerMillion:1}}})
+ assert.equal(report.requests.successful,0);assert.equal(report.providers[0].completeUsageCalls,1);assert.equal(report.providers[0].estimatedCostUsd,null)
+})

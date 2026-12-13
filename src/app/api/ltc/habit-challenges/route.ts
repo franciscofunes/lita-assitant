@@ -4,7 +4,7 @@ import {isAllowedLtcAdviceOrigin} from '@/lib/ltcAdvice'
 import {getProviderAttemptOrder,resolveProviderAuthToken} from '@/lib/aiProviders'
 import {scoreChallenge,judgeInstruction,awardId,needsHabitAwardWriter,readHabitAwardFields,isSensitiveHabitTopic} from '@/lib/habitScoring'
 import {habitProgressStore} from '@/lib/habitProgress'
-import {parseChallengeRequest,modelText,systemPrompt,Challenge,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,learningProfileInstruction,noveltyReviewPrompt,parseNoveltyReview,knowledgeEvidence,knowledgeReviewPrompt,buildKnowledgeReview,knowledgeReviewInstruction,selectSpacedReview,spacedReviewInstruction,extractPersistentKnowledge,persistentKnowledgeReview,mergeKnowledgeReviews,persistentKnowledgeInstruction,selectLearningRecommendation,learningRecommendationInstruction,nextLearningStepInstruction} from '@/lib/habitChallenges'
+import {parseChallengeRequest,modelText,systemPrompt,Challenge,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,learningProfileInstruction,noveltyReviewPrompt,parseNoveltyReview,knowledgeEvidence,knowledgeReviewPrompt,buildKnowledgeReview,knowledgeReviewInstruction,selectSpacedReview,spacedReviewInstruction,extractPersistentKnowledge,persistentKnowledgeReview,mergeKnowledgeReviews,persistentKnowledgeInstruction,selectLearningRecommendation,learningRecommendationInstruction,nextLearningStepInstruction,crossHabitConcepts,crossHabitInstruction} from '@/lib/habitChallenges'
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
 export const maxDuration=60
@@ -143,13 +143,32 @@ export async function POST(req:NextRequest){
     knowledgeReview=mergeKnowledgeReviews(durableReview,knowledgeReview)
     const learningRecommendation=recommendLearning&&input.action==='open'?selectLearningRecommendation(knowledgeReview,{...input,mode:context.mode},recentOutputs,isSensitiveHabitTopic):null
     const spacedReview=learningRecommendation&&['reinforce','retrieval'].includes(learningRecommendation.strategy)?selectSpacedReview(knowledgeReview.filter(item=>item.concept===learningRecommendation.focus),input.day):null
+    let connectedConcepts:string[]=[]
+    if(input.connectionHabitId&&learningRecommendation&&['explore','transfer'].includes(learningRecommendation.strategy)&&recommendLearning){
+     // One explicit owner-scoped source, never a collection-group query.
+     // All optional reads share a short deadline and fail closed.
+     try{
+      const source=encodeURIComponent(input.connectionHabitId)
+      const signal=AbortSignal.timeout(3000)
+      const opts={headers:{Authorization:authorization!,'Content-Type':'application/json'},cache:'no-store' as const,signal}
+      const [habit,pref]=await Promise.all([fetch(root+'/plannerItems/'+source+'?mask.fieldPaths=type&mask.fieldPaths=title',opts),fetch(root+'/plannerHabitChallengePreferences/'+source+'?mask.fieldPaths=mode',opts)])
+      if(habit.ok&&pref.ok){
+       const h=(await habit.json()).fields,p=(await pref.json()).fields
+       const sourceTitle=h?.title?.stringValue
+       if(h?.type?.stringValue==='habit'&&typeof sourceTitle==='string'&&sourceTitle.trim()&&!isSensitiveHabitTopic(sourceTitle)&&p?.mode?.stringValue==='quiz'){
+        const result=await fetch(root+'/plannerHabitChallenges/'+source+':runQuery',{...opts,method:'POST',body:JSON.stringify({structuredQuery:{from:[{collectionId:'entries'}],where:{fieldFilter:{field:{fieldPath:'knowledgeDay'},op:'LESS_THAN',value:{stringValue:input.day}}},orderBy:[{field:{fieldPath:'knowledgeDay'},direction:'DESCENDING'}],limit:24}})})
+        if(result.ok){const rows=await result.json() as {document?:FireDoc}[];connectedConcepts=crossHabitConcepts(rows.filter(row=>row.document).map(row=>decode(row.document!)),input,sourceTitle,p.mode.stringValue,learningRecommendation,recentOutputs,isSensitiveHabitTopic)}
+       }
+      }
+     }catch{/* Optional connection unavailable: keep the single-habit challenge. */}
+    }
     knowledgeReview=knowledgeReview.slice(0,8)
     let rejectedOutput=''
     // One bounded retry for repeated or malformed output. Only the accepted
     // response may be persisted or scored; never award XP for a rejected draft.
     for(let attempt=0;attempt<2;attempt++){
      try{
-      const result=await fetch(provider.baseUrl+'/chat/completions',{method:'POST',headers:{...provider.headers,Authorization:'Bearer '+token,'Content-Type':'application/json'},signal:AbortSignal.timeout(9000),body:JSON.stringify({model:provider.model,messages:[{role:'system',content:prompt+(knowledgeReview.length?' '+knowledgeReviewInstruction:'')+(spacedReview?' '+spacedReviewInstruction:'')+(learningRecommendation?' '+learningRecommendationInstruction:'')+(attempt?' Intento de corrección: devolvé JSON válido, cambiá el enfoque de fondo, no parafrasees los ejemplos rechazados y fundamentá la respuesta en la información actual.':'')},{role:'user',content:JSON.stringify({...modelContext,...(knowledgeReview.length?{knowledgeReview}:{}),...(spacedReview?{spacedReview}:{}),...(learningRecommendation?{learningRecommendation}:{}),...(rejectedOutput?{rejectedOutput}:{})})}],max_tokens:recordKnowledge?650:450,temperature:input.action==='open'?0.7:0.5})})
+      const result=await fetch(provider.baseUrl+'/chat/completions',{method:'POST',headers:{...provider.headers,Authorization:'Bearer '+token,'Content-Type':'application/json'},signal:AbortSignal.timeout(9000),body:JSON.stringify({model:provider.model,messages:[{role:'system',content:prompt+(knowledgeReview.length?' '+knowledgeReviewInstruction:'')+(spacedReview?' '+spacedReviewInstruction:'')+(learningRecommendation?' '+learningRecommendationInstruction:'')+(connectedConcepts.length?' '+crossHabitInstruction:'')+(attempt?' Intento de corrección: devolvé JSON válido, cambiá el enfoque de fondo, no parafrasees los ejemplos rechazados y fundamentá la respuesta en la información actual.':'')},{role:'user',content:JSON.stringify({...modelContext,...(knowledgeReview.length?{knowledgeReview}:{}),...(spacedReview?{spacedReview}:{}),...(learningRecommendation?{learningRecommendation}:{}),...(connectedConcepts.length?{crossHabitConcepts:connectedConcepts}:{}),...(rejectedOutput?{rejectedOutput}:{})})}],max_tokens:recordKnowledge?650:450,temperature:input.action==='open'?0.7:0.5})})
       if(!result.ok)break
       const data=await result.json()
       const raw=data.choices?.[0]?.message?.content

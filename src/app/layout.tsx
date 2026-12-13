@@ -1,9 +1,16 @@
 import 'streamdown/styles.css'
 import './globals.css'
 import type { Metadata } from 'next'
-import { Inter } from 'next/font/google'
+import localFont from 'next/font/local'
 
-const inter = Inter({ subsets: ['latin'] })
+// Bundle Inter rather than fetching Google Fonts during every build.
+const inter = localFont({
+  src: './fonts/inter-latin-wght-normal.woff2',
+  weight: '100 900',
+  style: 'normal',
+  display: 'swap',
+  fallback: ['Arial', 'sans-serif'],
+})
 
 export const metadata: Metadata = {
   title: 'LITA | Lleva Tus Cuentas',

@@ -20,6 +20,11 @@ on:
       - 'src/app/api/ltc/habit-challenges/**'
       - 'src/app/api/ltc/habit-progress/**'
       - 'tests/habit-challenges.test.mjs'
+      - 'tests/integration/habit-*.mjs'
+      - 'src/lib/aiProviders.ts'
+      - 'src/lib/ltcAdvice.ts'
+      - 'src/lib/statementAuth.ts'
+      - 'src/lib/ltcPush.ts'
       - 'tests/habit-quality.test.mjs'
       - 'scripts/habit-quality-*.mjs'
       - '.github/workflows/habit-challenges.yml'
@@ -31,7 +36,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: node --test tests/habit-challenges.test.mjs tests/habit-scoring.test.mjs tests/habit-quality.test.mjs tests/habit-telemetry.test.mjs tests/habit-routing.test.mjs tests/production-release.test.mjs
+      - run: node --test tests/habit-challenges.test.mjs tests/habit-scoring.test.mjs tests/habit-quality.test.mjs tests/habit-telemetry.test.mjs tests/habit-routing.test.mjs tests/production-release.test.mjs tests/integration/habit-lifecycle.test.mjs
       - run: node scripts/habit-quality-eval.mjs --json > habit-quality-report.json
       - uses: actions/upload-artifact@v4
         with:

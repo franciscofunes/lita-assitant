@@ -1,15 +1,17 @@
-import {reconcilePortfolioPeriod} from './ltcMcpReconciliationCore.mjs';
-// Vendored pure calculation functions from LTC commit 84af39bb3d313f60e1f1c8c75d104163151d7b8e.
-// Source: src/utils/portfolioAnalytics.js and portfolioPublishedReturns.js.
-// Keep formulas aligned with LTC. No history/reconciliation or UI code here.
+// Generated from LTC sources; see portfolio-calculation-contract.json. Do not edit by hand.
 export const parsePublishedReturn = (raw) => {
   if (raw == null || (typeof raw === 'string' && raw.trim() === '')) return null;
   if (typeof raw !== 'number' && typeof raw !== 'string') return null;
   const parsed = Number(raw);
   return Number.isFinite(parsed) ? parsed : null;
 };
+import {reconcilePortfolioPeriod} from './ltcMcpReconciliationCore.mjs';
 
+// A deterministic, read-only scenario engine. Rates are recorded inputs,
+// not current verified quotes. Never interpret published fund returns as rates.
 const numeric = parsePublishedReturn;
+const scenarioNotes=new Set(['unsupported_asset','non_comparable_rate_type','fund_return_not_contractual_rate','cap_limits_eligible_balance','effective_rate_on_initial_eligible_notional','stops_at_maturity_no_renewal','assumed_365_day_basis']);
+export const isPortfolioReviewIssue=code=>!scenarioNotes.has(code);
 const validBalance = value => { const n=numeric(value); return n!==null&&n>=0?n:null; };
 const token = value => typeof value==='string'?value.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' '):'';
 const DAY=86400000;
@@ -28,6 +30,8 @@ const calendarDay=value=>{
 };
 const isFund=p=>p.category==='FCI'||p.trackingMode==='NAV';
 const isFixed=p=>p.category==='Plazo fijo'||p.trackingMode==='MATURITY';
+const safeCurrency=value=>typeof value==='string'&&/^[A-Z]{3,5}$/.test(value)?value:null;
+const pct=(n,d)=>d>0?n/d*100:null;
 
 export function normalizePortfolioRate(position={}) {
   const rate=numeric(position.annualRate),type=String(position.rateType||'').toUpperCase();
@@ -95,13 +99,6 @@ export function classifyPortfolioLiquidity(position={},now=new Date()){
   if(/^(restringida|bloqueada|al vencimiento|vencimiento)$/.test(raw))return {bucket:'restricted',daysToMaturity:null};
   return {bucket:'unknown',daysToMaturity:null};
 }
-
-// Aggregate helpers vendored from LTC 9e77119b7fd90c178e85ba6f7c023d9d8ceef1e5.
-const scenarioNotes=new Set(['unsupported_asset','non_comparable_rate_type','fund_return_not_contractual_rate','cap_limits_eligible_balance','effective_rate_on_initial_eligible_notional','stops_at_maturity_no_renewal','assumed_365_day_basis']);
-export const isPortfolioReviewIssue=code=>!scenarioNotes.has(code);
-const safeCurrency=value=>typeof value==='string'&&/^[A-Z]{3,5}$/.test(value)?value:null;
-const pct=(n,d)=>d>0?n/d*100:null;
-
 const age=(value,now)=>{
   const a=calendarDay(value),b=calendarDay(now);
   return a===null||b===null||a>b?null:(b-a)/DAY;

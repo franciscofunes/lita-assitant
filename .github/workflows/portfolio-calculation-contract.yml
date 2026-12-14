@@ -1,0 +1,72 @@
+name: Portfolio calculation contract
+on:
+  pull_request:
+    paths:
+      - 'portfolio-calculation-contract.json'
+      - 'scripts/portfolio-calculation-contract.mjs'
+      - 'src/lib/ltcMcp*Core.mjs'
+      - 'src/lib/ltcMcpAnalytics.ts'
+      - 'src/lib/ltcMcpScenario.ts'
+      - 'src/lib/ltcMcpPerformance.ts'
+      - 'src/lib/ltcMcpHistory.ts'
+      - 'tests/portfolio-calculation-contract.test.mjs'
+      - '.github/workflows/portfolio-calculation-contract.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'portfolio-calculation-contract.json'
+      - 'scripts/portfolio-calculation-contract.mjs'
+      - 'src/lib/ltcMcp*Core.mjs'
+      - 'tests/portfolio-calculation-contract.test.mjs'
+      - '.github/workflows/portfolio-calculation-contract.yml'
+  workflow_dispatch:
+  schedule:
+    - cron: '17 9 * * 1'
+permissions:
+  contents: read
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Read reviewed LTC revision
+        id: source
+        run: |
+          node --input-type=module -e 'import fs from "node:fs";const m=JSON.parse(fs.readFileSync("portfolio-calculation-contract.json","utf8"));if(m.repository!=="franciscofunes/lleva-tus-cuentas"||!/^([a-f0-9]{40})$/.test(m.revision))process.exit(1);console.log("revision="+m.revision)' >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: franciscofunes/lleva-tus-cuentas
+          ref: ${{ steps.source.outputs.revision }}
+          path: upstream-ltc
+          persist-credentials: false
+      - name: Verify source hashes and generated engines
+        run: node scripts/portfolio-calculation-contract.mjs upstream-ltc
+      - name: Compare independent engines and MCP wrappers
+        run: node --test tests/portfolio-calculation-contract.test.mjs
+        env:
+          LTC_CONTRACT_CHECKOUT: upstream-ltc
+  main-drift:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/checkout@v4
+        with:
+          repository: franciscofunes/lleva-tus-cuentas
+          ref: main
+          path: upstream-ltc
+          persist-credentials: false
+      - name: Detect drift from current LTC main without executing it
+        run: node scripts/portfolio-calculation-contract.mjs upstream-ltc

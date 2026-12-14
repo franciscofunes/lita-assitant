@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'src/lib/ltcMcpResource.ts'
+      - 'portfolio-calculation-contract.json'
+      - 'scripts/portfolio-calculation-contract.mjs'
       - 'src/app/layout.tsx'
       - 'src/app/fonts/**'
       - 'tests/local-font.test.mjs'

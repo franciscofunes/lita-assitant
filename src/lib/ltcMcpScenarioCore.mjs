@@ -1,4 +1,4 @@
-// Vendored from LTC 9e77119b7fd90c178e85ba6f7c023d9d8ceef1e5; no storage or mutation of input.
+// Generated from LTC sources; see portfolio-calculation-contract.json. Do not edit by hand.
 import {buildPortfolioAnalytics, classifyPortfolioLiquidity, projectPortfolioPosition} from './ltcMcpAnalyticsCore.mjs';
 import {parsePublishedReturn} from './ltcMcpAnalyticsCore.mjs';
 

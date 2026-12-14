@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "repository": "franciscofunes/lleva-tus-cuentas",
+  "revision": "9e77119b7fd90c178e85ba6f7c023d9d8ceef1e5",
+  "files": {
+    "src/utils/portfolioPublishedReturns.js": "0e71b8c0db7e071ab1a5c0a5e48058a8b077de2e",
+    "src/utils/portfolioAnalytics.js": "338f4bf30378b5000f912ad2af02eb0fc32b0114",
+    "src/utils/portfolioMovement.js": "c35d78caedf2b99546d925f0b21ede8a9763322f",
+    "src/utils/portfolioReconciliation.js": "a5994a2883fcf9ce28c9147aaeda0004672cd128",
+    "src/utils/portfolioHistoricalReturns.js": "07fe515e06ab28697828e8e0acfeed7a0a0ecace",
+    "src/utils/portfolioScenario.js": "0fda21550d85a7d9dce2a606649a14e6a269851d"
+  }
+}

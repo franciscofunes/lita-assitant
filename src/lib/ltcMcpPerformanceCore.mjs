@@ -1,4 +1,4 @@
-// Vendored LTC historical return formulas, source commit 9fc58026722e62a9f17a1dc71d4d31c433689f50.
+// Generated from LTC sources; see portfolio-calculation-contract.json. Do not edit by hand.
 import {reconcilePortfolioPeriod,readMixedMovement} from './ltcMcpReconciliationCore.mjs';
 import {parsePublishedReturn} from './ltcMcpAnalyticsCore.mjs';
 

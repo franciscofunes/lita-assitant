@@ -1,5 +1,4 @@
-// Vendored from LTC 72d43dd8ed288ac7eda7373d6418c9db67a800c1: portfolioMovement.js + portfolioReconciliation.js.
-// Pure recorded-period reconciliation. Do not infer realized returns from deposits.
+// Generated from LTC sources; see portfolio-calculation-contract.json. Do not edit by hand.
 // A mixed snapshot records one signed net capital flow and positive credited
 // interest. Neither component may be inferred from an unexplained balance delta.
 const amount = value => {

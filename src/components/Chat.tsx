@@ -2,7 +2,9 @@
 
 import { useChat } from 'ai/react'
 import {
+  ArrowDown,
   Bot,
+  ChevronDown,
   CheckCircle2,
   DollarSign,
   FileText,
@@ -304,7 +306,14 @@ export function Chat() {
   const [transactionWizardOpen, setTransactionWizardOpen] = useState(false)
   const [activeChatId, setActiveChatId] = useState('')
   const [activeCreatedAt, setActiveCreatedAt] = useState('')
-  const messagesEndRef = useRef<HTMLDivElement | null>(null)
+  const transcriptRef = useRef<HTMLElement | null>(null)
+  const transcriptContentRef = useRef<HTMLDivElement | null>(null)
+  const latestQuestionRef = useRef<HTMLDivElement | null>(null)
+  const composerRef = useRef<HTMLTextAreaElement | null>(null)
+  const lastQuestionRef = useRef<string | null>(null)
+  const restoreAtEndRef = useRef(false)
+  const [latestAvailable, setLatestAvailable] = useState(false)
+  const [forecastOpen, setForecastOpen] = useState(false)
   const [visibleHeight, setVisibleHeight] = useState<number | null>(null)
   const parentOriginRef = useRef<string | null>(null)
   const lastSavedSignatureRef = useRef('')
@@ -615,12 +624,52 @@ export function Chat() {
     }
   }, [])
 
+  const latestQuestionId = [...messages].reverse().find(message => message.role === 'user')?.id ?? null
+  const updateLatestAvailable = () => {
+    const view = transcriptRef.current
+    if (view) setLatestAvailable(view.scrollHeight - view.clientHeight - view.scrollTop > 64)
+  }
+  const jumpToLatest = () => {
+    const view = transcriptRef.current
+    if (view) view.scrollTop = view.scrollHeight
+    updateLatestAvailable()
+  }
+  // Only move on a new question or explicit thread navigation, not on tokens.
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({
-      behavior: 'smooth',
-      block: 'end',
-    })
-  }, [messages, isLoading])
+    const view = transcriptRef.current
+    if (!view) return
+    if (restoreAtEndRef.current) {
+      restoreAtEndRef.current = false
+      view.scrollTop = view.scrollHeight
+    } else if (latestQuestionId && latestQuestionId !== lastQuestionRef.current) {
+      const question = latestQuestionRef.current
+      if (question) view.scrollTop += question.getBoundingClientRect().top - view.getBoundingClientRect().top - 16
+    }
+    lastQuestionRef.current = latestQuestionId
+    updateLatestAvailable()
+  }, [latestQuestionId, activeChatId])
+  // Streaming changes only update the jump affordance; never the scroll position.
+  useEffect(() => {
+    updateLatestAvailable()
+  }, [messages, isLoading, visibleHeight])
+  useEffect(() => {
+    const view = transcriptRef.current, content = transcriptContentRef.current
+    if (!view || !content || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(updateLatestAvailable)
+    observer.observe(view)
+    observer.observe(content)
+    return () => observer.disconnect()
+  }, [])
+  useEffect(() => {
+    const field = composerRef.current
+    if (!field) return
+    field.style.height = 'auto'
+    field.style.height = Math.min(field.scrollHeight, 112) + 'px'
+  }, [input, visibleHeight])
+  const choosePrompt = (prompt: string) => {
+    setInput(prompt)
+    composerRef.current?.focus()
+  }
 
   useEffect(() => {
     if (isLoading || !activeChatId || !messages.length) return
@@ -949,6 +998,9 @@ export function Chat() {
   }
 
   const startNewChat = () => {
+    if (isLoading || readingHistory) return
+    restoreAtEndRef.current = true
+    setForecastOpen(false)
     if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current)
     pendingSaveRef.current = null
     setSaveStatus('idle')
@@ -962,6 +1014,9 @@ export function Chat() {
   }
 
   const loadThread = (thread: ChatThread) => {
+    if (isLoading || readingHistory) return
+    restoreAtEndRef.current = true
+    setForecastOpen(false)
     if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current)
     pendingSaveRef.current = null
     setSaveStatus('saved')
@@ -1120,7 +1175,8 @@ export function Chat() {
             <button
               type="button"
               onClick={startNewChat}
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-900 transition hover:border-violet-400 hover:bg-violet-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-700"
+              disabled={isLoading || readingHistory}
+              className="disabled:opacity-50 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-900 transition hover:border-violet-400 hover:bg-violet-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-700"
               aria-label="Nueva conversación"
               title="Nueva conversación"
             >
@@ -1130,7 +1186,8 @@ export function Chat() {
             <button
               type="button"
               onClick={() => setHistoryOpen(true)}
-              className="relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-900 transition hover:border-violet-400 hover:bg-violet-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-700"
+              disabled={isLoading || readingHistory}
+              className="disabled:opacity-50 relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-900 transition hover:border-violet-400 hover:bg-violet-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-700"
               aria-label="Historial de conversaciones"
               title="Historial"
             >
@@ -1180,8 +1237,8 @@ export function Chat() {
           {reportError}
         </div>
       )}
-      <section className="lita-scrollbar min-h-0 flex-1 overscroll-contain overflow-y-auto px-4 py-4 sm:px-5">
-        <div className="mx-auto flex w-full max-w-2xl flex-col">
+      <section ref={transcriptRef} onScroll={updateLatestAvailable} aria-label="Conversación con Lita" className="lita-scrollbar min-h-0 flex-1 overscroll-contain overflow-y-auto px-4 py-4 sm:px-5">
+        <div ref={transcriptContentRef} className="mx-auto flex w-full max-w-2xl flex-col">
           {messages.length === 0 && (
             <div className="mb-6">
               <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-800 sm:p-5">
@@ -1216,35 +1273,12 @@ export function Chat() {
                     <ImageIcon className="h-5 w-5" />
                   </button>
                 )}
-                {forecastPrompts.length > 0 && (
-                  <div className="mt-4">
-                    <div className="mb-2 flex items-center gap-2">
-                      <Sparkles className="h-4 w-4 text-violet-600 dark:text-violet-300" />
-                      <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                        Proyecciones y escenarios
-                      </h3>
-                    </div>
-                    <p className="mb-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                      Estimaciones orientativas basadas en tus registros. No son gastos confirmados.
-                    </p>
-                    <div className="grid gap-2">
-                      {forecastPrompts.map((prompt) => (
-                        <button key={prompt} type="button" onClick={() => setInput(prompt)}
-                          disabled={financialContext?.privacyHidden === true}
-                          className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-xl border border-violet-300 bg-violet-50 px-3.5 py-3 text-left text-sm font-semibold text-violet-900 transition hover:bg-violet-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 disabled:cursor-not-allowed disabled:opacity-50 dark:border-violet-800 dark:bg-slate-900/70 dark:text-violet-200 dark:hover:bg-slate-700">
-                          <span>{prompt}</span>
-                          <Send className="h-4 w-4 shrink-0" />
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
                 <div className="mt-4 grid gap-2">
                   {quickPrompts.map((prompt) => (
                     <button
                       key={prompt}
                       type="button"
-                      onClick={() => setInput(prompt)}
+                      onClick={() => choosePrompt(prompt)}
                       className="group flex min-h-[44px] w-full items-center justify-between gap-3 rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-3 text-left text-sm font-semibold text-slate-800 transition hover:border-violet-500/60 hover:bg-violet-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 dark:border-slate-600 dark:bg-slate-900/70 dark:text-slate-200 dark:hover:bg-slate-700"
                     >
                       <span>{prompt}</span>
@@ -1253,6 +1287,31 @@ export function Chat() {
                   ))}
                 </div>
 
+                {forecastPrompts.length > 0 && (
+                  <div className="mt-4">
+                    <button type="button" aria-expanded={forecastOpen} onClick={() => setForecastOpen(value => !value)} className="flex min-h-11 w-full items-center gap-2 rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500">
+                      <Sparkles className="h-4 w-4 text-violet-600 dark:text-violet-300" />
+                      <span className="flex-1 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        Proyecciones y escenarios
+                      </span><ChevronDown aria-hidden="true" className={forecastOpen ? "h-4 w-4 rotate-180" : "h-4 w-4"}/>
+                    </button>
+                    {forecastOpen && <div>
+                    <p className="mb-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                      Estimaciones orientativas basadas en tus registros. No son gastos confirmados.
+                    </p>
+                    <div className="grid gap-2">
+                      {forecastPrompts.map((prompt) => (
+                        <button key={prompt} type="button" onClick={() => choosePrompt(prompt)}
+                          disabled={financialContext?.privacyHidden === true}
+                          className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-xl border border-violet-300 bg-violet-50 px-3.5 py-3 text-left text-sm font-semibold text-violet-900 transition hover:bg-violet-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 disabled:cursor-not-allowed disabled:opacity-50 dark:border-violet-800 dark:bg-slate-900/70 dark:text-violet-200 dark:hover:bg-slate-700">
+                          <span>{prompt}</span>
+                          <Send className="h-4 w-4 shrink-0" />
+                        </button>
+                      ))}
+                    </div>
+                    </div>}
+                  </div>
+                )}
                 <div className="mt-4 flex items-start gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-3 py-2.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
                   <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
                   <span>
@@ -1287,6 +1346,7 @@ export function Chat() {
               return (
                 <div
                   key={message.id}
+                  ref={message.id === latestQuestionId ? latestQuestionRef : undefined}
                   className={`flex items-start gap-2.5 ${
                     isUser ? 'justify-end' : 'justify-start'
                   }`}
@@ -1299,10 +1359,10 @@ export function Chat() {
 
                   <div
                     className={[
-                      'min-w-0 max-w-[86%] rounded-2xl px-4 py-3 text-sm leading-relaxed shadow-sm',
+                      'min-w-0 rounded-2xl px-3 py-3 text-sm leading-relaxed shadow-sm sm:px-4',
                       isUser
-                        ? 'rounded-br-md bg-violet-600 text-white'
-                        : 'rounded-bl-md border border-slate-200 bg-white text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200',
+                        ? 'max-w-[86%] rounded-br-md bg-violet-600 text-white'
+                        : 'flex-1 rounded-bl-md border border-slate-200 bg-white text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200',
                     ].join(' ')}
                   >
                     {isUser ? (
@@ -1377,10 +1437,10 @@ export function Chat() {
                     <Bot className="h-4 w-4" />
                   </div>
                   <div className="rounded-2xl rounded-bl-md border border-slate-200 bg-white px-4 py-3 dark:border-slate-700 dark:bg-slate-800">
-                    <div className="flex items-center gap-1.5">
-                      <span className="h-2 w-2 animate-bounce rounded-full bg-violet-400" />
-                      <span className="h-2 w-2 animate-bounce rounded-full bg-violet-400 [animation-delay:120ms]" />
-                      <span className="h-2 w-2 animate-bounce rounded-full bg-violet-400 [animation-delay:240ms]" />
+                    <div role="status" className="flex items-center gap-1.5">
+                      <span aria-hidden="true" className="h-2 w-2 motion-safe:animate-bounce rounded-full bg-violet-400" />
+                      <span aria-hidden="true" className="h-2 w-2 motion-safe:animate-bounce rounded-full bg-violet-400 [animation-delay:120ms]" />
+                      <span aria-hidden="true" className="h-2 w-2 motion-safe:animate-bounce rounded-full bg-violet-400 [animation-delay:240ms]" />
                       <span className="ml-2 text-xs font-medium text-slate-600 dark:text-slate-400">
                         Analizando…
                       </span>
@@ -1390,19 +1450,20 @@ export function Chat() {
               )}
 
             {error && (
-              <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-3 text-sm text-red-800 dark:text-red-100">
+              <div role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-3 text-sm text-red-800 dark:text-red-100">
                 {providerStatus && !providerStatus.ready
                   ? 'No hay un proveedor de IA disponible todavía. LITA volverá a comprobar la configuración automáticamente.'
                   : 'LITA no pudo responder esta vez. El router intentará otro proveedor en la próxima consulta.'}
               </div>
             )}
 
-            <div ref={messagesEndRef} />
+            <div aria-hidden="true" />
           </div>
         </div>
       </section>
 
       <footer data-testid="lita-chat-composer" className="relative z-10 shrink-0 border-t border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800 px-3 pt-2.5 pb-[max(8px,env(safe-area-inset-bottom))] backdrop-blur sm:p-4">
+        {latestAvailable && messages.length > 0 && <div className="pointer-events-none absolute inset-x-0 bottom-full mb-2 flex justify-center"><button type="button" onClick={jumpToLatest} className="pointer-events-auto inline-flex min-h-11 items-center gap-2 rounded-full border border-slate-300 bg-white px-4 text-sm font-semibold text-violet-700 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 dark:border-slate-600 dark:bg-slate-800 dark:text-violet-300"><ArrowDown className="h-4 w-4" aria-hidden="true"/> Ir al final</button></div>}
         {saveStatus !== 'idle' && (
           <div role={saveStatus === 'error' ? 'alert' : 'status'} className="mx-auto mb-2 flex w-full max-w-2xl items-center justify-between gap-2 text-xs">
             <span className={saveStatus === 'error'
@@ -1414,7 +1475,7 @@ export function Chat() {
             </span>
             {saveStatus === 'error' && (
               <button type="button" onClick={retrySave}
-                className="shrink-0 rounded-lg border border-red-500/40 px-2 py-1 font-semibold text-red-700 dark:text-red-200">
+                className="min-h-11 shrink-0 rounded-lg border border-red-500/40 px-2 py-1 font-semibold text-red-700 dark:text-red-200">
                 Reintentar guardado
               </button>
             )}
@@ -1431,6 +1492,8 @@ export function Chat() {
         >
           <div className="min-w-0 flex-1 rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2.5 transition focus-within:border-violet-500 focus-within:ring-2 focus-within:ring-violet-500/20">
             <textarea
+              ref={composerRef}
+              aria-label="Mensaje para Lita"
               rows={1}
               value={input}
               onChange={handleInputChange}
@@ -1448,7 +1511,7 @@ export function Chat() {
                   ? 'Esperando un proveedor de IA…'
                   : 'Preguntale a LITA…'
               }
-              className="max-h-28 min-h-[24px] w-full resize-none bg-transparent text-base sm:text-sm leading-6 text-slate-900 dark:text-white outline-none placeholder:text-slate-500 dark:placeholder:text-slate-500 disabled:cursor-not-allowed"
+              className="max-h-28 min-h-[24px] w-full resize-none overflow-y-auto bg-transparent text-base sm:text-sm leading-6 text-slate-900 dark:text-white outline-none placeholder:text-slate-500 dark:placeholder:text-slate-500 disabled:cursor-not-allowed"
             />
             <div className="mt-1 hidden items-center justify-between gap-2 sm:flex">
               <span className="text-[10px] text-slate-500 dark:text-slate-500">
@@ -1515,7 +1578,8 @@ export function Chat() {
             <button
               type="button"
               onClick={startNewChat}
-              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-violet-600 px-3 py-2.5 text-sm font-bold text-white transition hover:bg-violet-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+              disabled={isLoading || readingHistory}
+              className="disabled:opacity-50 inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-violet-600 px-3 py-2.5 text-sm font-bold text-white transition hover:bg-violet-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
             >
               <Plus className="h-4 w-4" />
               Nueva conversación
@@ -1573,7 +1637,8 @@ export function Chat() {
                     <button
                       type="button"
                       onClick={() => loadThread(thread)}
-                      className="min-h-[44px] min-w-0 flex-1 rounded-xl px-2 py-2 text-left transition hover:bg-violet-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 dark:hover:bg-slate-700"
+                      disabled={isLoading || readingHistory}
+                      className="disabled:opacity-50 min-h-[44px] min-w-0 flex-1 rounded-xl px-2 py-2 text-left transition hover:bg-violet-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 dark:hover:bg-slate-700"
                     >
                       <span className="block truncate text-sm font-bold text-slate-900 dark:text-slate-100">
                         {thread.title}

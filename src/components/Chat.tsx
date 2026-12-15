@@ -1176,7 +1176,7 @@ export function Chat() {
               type="button"
               onClick={startNewChat}
               disabled={isLoading || readingHistory}
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-900 transition hover:border-violet-400 hover:bg-violet-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-700"
+              className="disabled:opacity-50 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-900 transition hover:border-violet-400 hover:bg-violet-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-700"
               aria-label="Nueva conversación"
               title="Nueva conversación"
             >
@@ -1187,7 +1187,7 @@ export function Chat() {
               type="button"
               onClick={() => setHistoryOpen(true)}
               disabled={isLoading || readingHistory}
-              className="relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-900 transition hover:border-violet-400 hover:bg-violet-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-700"
+              className="disabled:opacity-50 relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-900 transition hover:border-violet-400 hover:bg-violet-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-700"
               aria-label="Historial de conversaciones"
               title="Historial"
             >
@@ -1578,7 +1578,8 @@ export function Chat() {
             <button
               type="button"
               onClick={startNewChat}
-              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-violet-600 px-3 py-2.5 text-sm font-bold text-white transition hover:bg-violet-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+              disabled={isLoading || readingHistory}
+              className="disabled:opacity-50 inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-violet-600 px-3 py-2.5 text-sm font-bold text-white transition hover:bg-violet-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
             >
               <Plus className="h-4 w-4" />
               Nueva conversación
@@ -1636,7 +1637,8 @@ export function Chat() {
                     <button
                       type="button"
                       onClick={() => loadThread(thread)}
-                      className="min-h-[44px] min-w-0 flex-1 rounded-xl px-2 py-2 text-left transition hover:bg-violet-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 dark:hover:bg-slate-700"
+                      disabled={isLoading || readingHistory}
+                      className="disabled:opacity-50 min-h-[44px] min-w-0 flex-1 rounded-xl px-2 py-2 text-left transition hover:bg-violet-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 dark:hover:bg-slate-700"
                     >
                       <span className="block truncate text-sm font-bold text-slate-900 dark:text-slate-100">
                         {thread.title}

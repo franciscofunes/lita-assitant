@@ -35,7 +35,7 @@ function fixtureIdentity(token,project){
   return p.sub
  }catch{fail('Firebase fixture token does not match isolated project or is expiring')}
 }
-export function readSmokeConfig(env=process.env,mode='disabled'){
+export function readHostedFixtureConfig(env=process.env,mode='disabled'){
  check(['disabled','enabled','revoke'].includes(mode),'Unknown smoke mode')
  const lita=exactOrigin(env.LTC_SMOKE_LITA_ORIGIN,{staging:true}),ltc=exactOrigin(env.LTC_SMOKE_LTC_ORIGIN,{staging:true})
  check(lita!==ltc,'Staging origins must differ')
@@ -49,12 +49,20 @@ export function readSmokeConfig(env=process.env,mode='disabled'){
  const client=env.LTC_SMOKE_CLIENT_ID||''
  check(/^[A-Za-z0-9._~-]{1,128}$/.test(client),'Missing registered fixture client')
  const fa=bearer(env.LTC_SMOKE_FIREBASE_A),fb=bearer(env.LTC_SMOKE_FIREBASE_B)
- const a=bearer(env.LTC_SMOKE_OAUTH_A),b=bearer(env.LTC_SMOKE_OAUTH_B)
- check(fixtureIdentity(fa,project)!==fixtureIdentity(fb,project)&&a!==b&&a!==fa&&b!==fb&&a!==fb&&b!==fa,'Fixture identities must differ')
+ check(fixtureIdentity(fa,project)!==fixtureIdentity(fb,project),'Fixture identities must differ')
  if(mode==='revoke')check(env.LTC_SMOKE_ALLOW_REVOKE==='yes','Explicit fixture consent revocation acknowledgement required')
- return {...config,issuer,client,fa,fb,a,b}
+ return {...config,issuer,client,fa,fb}
 }
-async function bounded(response){
+export function withOAuthTokens(config,tokenA,tokenB){
+ const a=bearer(tokenA),b=bearer(tokenB)
+ check(a!==b&&a!==config.fa&&b!==config.fb&&a!==config.fb&&b!==config.fa,'Fixture identities must differ')
+ return {...config,a,b}
+}
+export function readSmokeConfig(env=process.env,mode='disabled'){
+ const config=readHostedFixtureConfig(env,mode)
+ return mode==='disabled'?config:withOAuthTokens(config,env.LTC_SMOKE_OAUTH_A,env.LTC_SMOKE_OAUTH_B)
+}
+export async function bounded(response){
  const reader=response.body?.getReader();check(reader,'Missing response body')
  let size=0;const chunks=[]
  try{

@@ -2,8 +2,8 @@ import {canReadScenario} from '@/lib/ltcMcpScenario'
 import {performanceResult} from '@/lib/ltcMcpPerformance'
 import {canReadHistory,readHistory,historyResult} from '@/lib/ltcMcpHistory'
 import {createRateLimiter} from '@/lib/ltcMcpRate'
-import {stagingGate} from '@/lib/ltcMcpStaging'
-import {remoteConfig,introspect,boundedJson,readOnlyAccessToken,readPositions,TOOLS,parseTool,toolResult} from '@/lib/ltcMcpResource'
+import {stagingGate,isStagingFixture} from '@/lib/ltcMcpStaging'
+import {remoteConfig,introspect,boundedJson,readOnlyAccessToken,storageAccessToken,readPositions,TOOLS,parseTool,toolResult} from '@/lib/ltcMcpResource'
 import {consentConfig,consentStore,consentAllows} from '@/lib/ltcMcpConsent'
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
@@ -36,6 +36,7 @@ export async function POST(req:Request){
  let grant:Awaited<ReturnType<typeof introspect>>
  try{grant=await introspect(req.headers.get('authorization'),config)}catch{return empty(503)}
  if(!grant)return empty(401,{'WWW-Authenticate':challenge+', error="invalid_token"'})
+ if(!isStagingFixture(grant.uid))return empty(403)
  try{
   const owner=await rate('mcp-owner',grant.uid)
   if(!owner.allowed)return empty(429,{'Retry-After':String(owner.retryAfter)})
@@ -74,10 +75,11 @@ export async function POST(req:Request){
   if(!tool.allowed)return empty(429,{'Retry-After':String(tool.retryAfter)})
  }catch{return empty(503)}
  try{
-  const access=await readOnlyAccessToken(config)
-  const store=consentStore(config,access)
+  const consentAccess=await storageAccessToken(config,'consentRead')
+  const store=consentStore(config,consentAccess)
   const before=await store.get(grant.uid,grant.clientId)
   if(!consentAllows(before?.consent??null,grant,config))return empty(403)
+  const access=await readOnlyAccessToken(config)
   const data=parsed.name==='portfolio_performance'?performanceResult(await readHistory(config,grant,access),grant,parsed.benchmarkAnnualPct):parsed.name==='portfolio_history'?historyResult(await readHistory(config,grant,access),grant,parsed.offset,parsed.limit):toolResult(await readPositions(config,grant,access,fetch,parsed.name==='portfolio_analytics'||parsed.name==='portfolio_scenario'),grant,parsed)
   const after=await store.get(grant.uid,grant.clientId)
   if(!after||after.updateTime!==before?.updateTime||!consentAllows(after.consent,grant,config))return empty(403)

@@ -64,7 +64,7 @@ test('storage outage, corrupt counter, clock rollback and unresolved conflicts f
 })
 test('Firestore adapter isolates quota records and enforces create/update preconditions',async()=>{
  const requests=[]
- const config={project:'ltc-staging-fixture',consentDatabase:'mcp-consent-staging'}
+ const config={project:'ltc-staging-fixture',consentProject:'ltc-staging-consent',rateProject:'ltc-staging-rate'}
  const version='2026-12-12T00:00:00.000Z'
  const request=async(url,init)=>{
   requests.push({url:new URL(url),init})
@@ -78,7 +78,7 @@ test('Firestore adapter isolates quota records and enforces create/update precon
  assert.equal(requests.length,4)
  for(const {url,init} of requests){
   assert.equal(url.origin,'https://firestore.googleapis.com')
-  assert.equal(url.pathname,'/v1/projects/ltc-staging-fixture/databases/mcp-rate-staging/documents/ltcMcpRate/'+key)
+  assert.equal(url.pathname,'/v1/projects/ltc-staging-rate/databases/(default)/documents/ltcMcpRate/'+key)
   assert.equal(init.redirect,'error')
   assert.equal(init.cache,'no-store')
   assert.ok(!url.href.includes('fixture-a'))
@@ -91,7 +91,7 @@ test('Firestore adapter isolates quota records and enforces create/update precon
  assert.ok(payload.fields.expiresAt.timestampValue)
 })
 test('Firestore only retries confirmed conflicts, not ambiguous write failures',async()=>{
- const config={project:'ltc-staging-fixture',consentDatabase:'mcp-consent-staging'}
+ const config={project:'ltc-staging-fixture',consentProject:'ltc-staging-consent',rateProject:'ltc-staging-rate'}
  const next={window:10,count:1,expiresAt:new Date(now).toISOString()}
  const conflict=firestoreRateStore(config,'fake',async()=>Response.json({error:{status:'FAILED_PRECONDITION'}},{status:412}))
  assert.equal(await conflict.put(key,next,null),false)
@@ -100,11 +100,8 @@ test('Firestore only retries confirmed conflicts, not ambiguous write failures',
  const malformed=firestoreRateStore(config,'fake',async()=>Response.json({updateTime:'not-a-date',fields:{window:{integerValue:'10'},count:{integerValue:'1'}}}))
  await assert.rejects(malformed.get(key),/RATE_STORAGE/)
 })
-test('configuration fails before network access on missing credentials or shared service account',async()=>{
- const config={project:'ltc-staging-fixture',consentDatabase:'mcp-consent-staging'}
- await assert.rejects(createRateLimiter(config,{}),/RATE_CONFIG/)
- const credential=JSON.stringify({client_email:'shared@example.iam.gserviceaccount.com'})
- const env={LTC_MCP_RATE_DATABASE:'mcp-rate-staging',LTC_MCP_RATE_HMAC_KEY:secret,LTC_MCP_RATE_SERVICE_ACCOUNT_JSON:credential,LTC_MCP_READ_SERVICE_ACCOUNT_JSON:credential}
- await assert.rejects(createRateLimiter(config,env),/RATE_CONFIG/)
- await assert.rejects(createRateLimiter({...config,consentDatabase:'mcp-rate-staging'},env),/RATE_CONFIG/)
+test('configuration fails before network access on missing split projects',async()=>{
+ const config={project:'ltc-staging-fixture',consentProject:'ltc-staging-consent',rateProject:'ltc-staging-rate'}
+ await assert.rejects(createRateLimiter(config,{}),/MCP_STAGING_STORAGE/)
+ assert.throws(()=>firestoreRateStore({...config,rateProject:config.consentProject},'fake'),/MCP_STAGING_PROJECT/)
 })

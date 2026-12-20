@@ -1,5 +1,6 @@
+import {splitProjects,stagingFixtureUids,stagingProjects} from './ltcMcpStaging.ts'
 import {createHmac} from 'node:crypto'
-import {boundedJson,serviceAccessToken,type Config} from './ltcMcpResource.ts'
+import {boundedJson,storageAccessToken,type Config} from './ltcMcpResource.ts'
 
 // Conservative fixed UTC-minute limits for the isolated staging client.
 // The pre-auth buckets are shared across all callers of each endpoint;
@@ -16,7 +17,6 @@ type Store={get:(key:string)=>Promise<Counter|null>,put:(key:string,next:NextCou
 const ENTRY=new Set<RateKind>(['mcp-entry','consent-entry','ory-entry'])
 const obj=(value:unknown):value is Record<string,unknown>=>value!==null&&typeof value==='object'&&!Array.isArray(value)
 const integer=(v:unknown)=>obj(v)&&typeof v.integerValue==='string'&&/^\d+$/.test(v.integerValue)&&Number.isSafeInteger(Number(v.integerValue))?Number(v.integerValue):null
-export const RATE_DATABASE='mcp-rate-staging'
 export function rateKey(kind:RateKind,secret:string,uid?:string){
  if(!Object.prototype.hasOwnProperty.call(RATE_LIMITS,kind)||!/^[a-f0-9]{64}$/.test(secret))throw Error('RATE_CONFIG')
  if(ENTRY.has(kind)?uid!==undefined:typeof uid!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(uid))throw Error('RATE_IDENTITY')
@@ -33,7 +33,7 @@ export async function consumeRate(store:Store,key:string,kind:RateKind,now=Date.
   if(previous&&(!Number.isSafeInteger(previous.window)||previous.window<0||!Number.isSafeInteger(previous.count)||previous.count<1||previous.count>limit||previous.window>window))throw Error('RATE_STORAGE')
   const count=previous?.window===window?previous.count:0
   if(count>=limit)return {allowed:false,retryAfter}
-  // A stable bucket is reused every minute; TTL is cleanup only, never the reset.
+  // A stable bucket is reused every minute; The diagnostic expiry is not a TTL policy or the reset.
   const next={window,count:count+1,expiresAt:new Date((window+1)*60000+7*86400000).toISOString()}
   if(await store.put(key,next,previous))return {allowed:true,retryAfter:0}
  }
@@ -41,8 +41,9 @@ export async function consumeRate(store:Store,key:string,kind:RateKind,now=Date.
  throw Error('RATE_CONTENTION')
 }
 export function firestoreRateStore(config:Config,access:string,request:typeof fetch=fetch,signal=AbortSignal.timeout(4000)):Store{
- if(!/^[a-z0-9-]{5,100}$/.test(config.project)||config.consentDatabase===RATE_DATABASE||!access)throw Error('RATE_CONFIG')
- const root='https://firestore.googleapis.com/v1/projects/'+config.project+'/databases/'+RATE_DATABASE+'/documents/ltcMcpRate/'
+ const {rateProject}=splitProjects(config)
+ if(!access)throw Error('RATE_CONFIG')
+ const root='https://firestore.googleapis.com/v1/projects/'+rateProject+'/databases/(default)/documents/ltcMcpRate/'
  const call=(key:string,init:RequestInit={},query='')=>{
   if(!/^[a-f0-9]{64}$/.test(key))throw Error('RATE_CONFIG')
   return request(root+key+query,{...init,headers:{Authorization:'Bearer '+access,'Content-Type':'application/json'},cache:'no-store',redirect:'error',signal})
@@ -72,20 +73,16 @@ export function firestoreRateStore(config:Config,access:string,request:typeof fe
   }
  }
 }
-function serviceEmail(raw:string|undefined){
- const account:unknown=JSON.parse(raw||'null')
- if(!obj(account)||typeof account.client_email!=='string'||!account.client_email)throw Error('RATE_CONFIG')
- return account.client_email
-}
-export async function createRateLimiter(config:Config,env:NodeJS.ProcessEnv=process.env){
- const secret=env.LTC_MCP_RATE_HMAC_KEY||'',credential=env.LTC_MCP_RATE_SERVICE_ACCOUNT_JSON
- if(env.LTC_MCP_RATE_DATABASE!==RATE_DATABASE||config.consentDatabase!=='mcp-consent-staging'||!/^[a-f0-9]{64}$/.test(secret))throw Error('RATE_CONFIG')
- const email=serviceEmail(credential)
- for(const other of [env.LTC_MCP_READ_SERVICE_ACCOUNT_JSON,env.LTC_MCP_CONSENT_SERVICE_ACCOUNT_JSON,env.LTC_PUSH_SERVICE_ACCOUNT_JSON]){
-  if(other&&serviceEmail(other)===email)throw Error('RATE_CONFIG')
+export async function createRateLimiter(config:Config,env:NodeJS.ProcessEnv=process.env,request:typeof fetch=fetch){
+ const secret=env.LTC_MCP_RATE_HMAC_KEY||''
+ const projects=stagingProjects(env)
+ const fixtures=stagingFixtureUids(env)
+ if(projects.project!==config.project||projects.consentProject!==config.consentProject||projects.rateProject!==config.rateProject||!/^[a-f0-9]{64}$/.test(secret))throw Error('RATE_CONFIG')
+ const access=await storageAccessToken(config,'rate',request,env)
+ // Only two pre-approved owners can create owner buckets. There is no TTL
+ // policy or per-instance fallback; the same 15 keys are reused each minute.
+ return (kind:RateKind,uid?:string)=>{
+  if(!ENTRY.has(kind)&&(!uid||!fixtures.includes(uid)))throw Error('RATE_IDENTITY')
+  return consumeRate(firestoreRateStore(config,access,request),rateKey(kind,secret,uid),kind)
  }
- const access=await serviceAccessToken(config,credential)
- // Each stage has its own bounded storage deadline; the access token is reused
- // only within this HTTP request. No per-instance quota fallback.
- return (kind:RateKind,uid?:string)=>consumeRate(firestoreRateStore(config,access),rateKey(kind,secret,uid),kind)
 }

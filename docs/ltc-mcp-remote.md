@@ -58,11 +58,11 @@ For actual client onboarding, an HTTPS staging issuer, Firebase test accounts, s
 
 ## Phase 6.2b.4 — staging-only enforcement
 
-All remote MCP HTTP endpoints now require the dedicated preview branch, separate Firebase project, exact preview origins and named consent database before allowing activation. The local Hydra lab still uses synthetic inputs directly at the helper layer. Follow the [isolated staging runbook](ltc-mcp-staging.md). Production cannot be enabled by flipping a feature flag alone.
+All remote MCP HTTP endpoints require the dedicated preview branch, separate Firebase project and exact preview origins before allowing activation. The named-database topology originally specified here is superseded by Phase 6.4b below. The local Hydra lab still uses synthetic inputs directly at the helper layer. Follow the [isolated staging runbook](ltc-mcp-staging.md). Production cannot be enabled by flipping a feature flag alone.
 
 ## Phase 6.2b.5 — persistent staging quotas
 
-All three remote POST handlers now require shared Firestore quota storage with a separate staging database and credential. Pre-authentication global budgets and verified owner limits replace the in-memory tool limiter. The [staging runbook](ltc-mcp-staging.md#4-distributed-quota-database-62b5) specifies limits, TTL, IAM and activation requirements. Earlier descriptions of the warm-instance limiter are historical. Upstream WAF protection, real database concurrency tests and staging provisioning remain required; production remains blocked.
+All three remote POST handlers require shared Firestore quota storage with a separate staging project and credential (revised in Phase 6.4b). Pre-authentication global budgets and verified owner limits replace the in-memory tool limiter. The [staging runbook](ltc-mcp-staging.md#4-distributed-quota-database-62b5) specifies limits, counter retention, IAM and activation requirements. Earlier descriptions of the warm-instance limiter are historical. Upstream WAF protection, real database concurrency tests and staging provisioning remain required; production remains blocked.
 
 ## Phase 6.2c.1 — current portfolio analytics
 
@@ -90,3 +90,8 @@ For an intentional formula change, first prepare the LTC PR and commit the revie
 ## Phase 6.4a — hosted OAuth client acceptance runner
 
 The [staging runbook](ltc-mcp-staging.md#6-phase-64a--hosted-browser-oauth-acceptance) now includes an interactive, local browser-based public-client acceptance runner. It discovers the exact protected resource and issuer, requires authorization code + S256 PKCE and sends the RFC 8707 resource indicator at authorization and token exchange. Two synthetic owners authorize distinct scopes; the runner keeps OAuth credentials in memory and invokes the existing hosted HTTPS smoke contract, with separate explicit opt-in fixture revocation. No cloud resources, flags, production credentials or financial writes are changed. CI uses mocked HTTPS and an actual local loopback callback, not a hosted deployment. Provisioning named databases and issuer, verifying IAM/rate limits, completing a real hosted run and testing third-party remote clients are still outstanding.
+
+
+## Phase 6.4b — Spark-compatible isolated staging storage
+
+The prior named-database configuration required additional Firestore databases and TTL billing. The hosted staging gate now accepts only three distinct staging project IDs, each with its one default database: financial fixture/Auth, consent, and quota. Four independent project-local principals are required: portfolio read-only, consent read-only, consent writer, quota writer. The backend never reuses a portfolio token for consent, never sends a consent or quota request to the financial project and checks stored consent before acquiring the portfolio read token, then rechecks it after the read. Only two specified synthetic UIDs and one allowed client can use staging; the rate counter adapter independently refuses other owner keys. Stable counter keys are reused; no automatic paid TTL policy. Missing/legacy/merged project configuration or credentials fail closed. Production is still hard-disabled. See [staging runbook](ltc-mcp-staging.md) for the exact environment variables, IAM matrix, Spark eligibility and remaining hosted acceptance gates. Code-level guards and mocked transport tests do not certify deployed IAM, pricing, account quota, endpoint protection or OAuth provider availability. No infrastructure, billing, real records or access flags were changed.

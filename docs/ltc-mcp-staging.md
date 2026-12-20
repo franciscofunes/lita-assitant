@@ -1,12 +1,22 @@
-# MCP staging isolation and deployment gate (6.2b.4)
+# MCP staging isolation and deployment gate (6.4b)
 
 The disposable Hydra CI lab passed, but that lab uses simulated Firebase identity and Firestore. This runbook prepares a separate hosted test environment; it does not provision anything or enable production. Do not reuse real account data or credentials.
 
-## 1. Separate Firebase project
+## 1. Three isolated Spark-capable Firebase projects (6.4b)
 
-Create a disposable Firebase project whose ID contains staging (e.g. ltc-mcp-staging-<unique-suffix>). Enable Authentication and Firestore in Native mode. Create only synthetic users A and B and their synthetic USD/ARS positions. Use the default database for fixtures. Create a separate named Firestore database mcp-consent-staging for grants. Verify pricing/Blaze requirements for a named database before creating it. Never copy the production database. The actual production ID and origins are explicitly blocked by the runtime gate.
+Phase 6.4b supersedes the earlier one-project/three-named-database design. Firestore permits only one free database per project; additional databases and TTL deletes require billing. Use purpose-specific isolation boundaries, not quota sharding. Do not link billing, exceed existing project-creation quotas, or create additional projects to increase throughput. Check your account's available project slots and that each project remains on Spark/no Cloud Billing before creating any resources; if any prerequisite cannot be satisfied, stop. This code change does not create projects or certify a zero-cost live deployment. Ory HTTPS hosting, Vercel protection and any other service plan still require independent verification.
 
-Deploy appropriate owner-only fixture rules in the default database and deny all client access in the authorization database (a complete rules file for that database only):
+Choose three different disposable project IDs containing staging and never reuse production projects (examples only):
+
+| Project | Its only database | Purpose |
+| --- | --- | --- |
+| ltc-staging-fixture | (default) | Firebase Auth accounts A/B, synthetic portfolio positions/snapshots |
+| ltc-staging-consent | (default) | OAuth grants; no financial records |
+| ltc-staging-rate | (default) | Fixed quota counters; no financial records |
+
+Enable Firebase Authentication and Firestore Native mode in the financial fixture project only as needed; create two synthetic accounts with distinct Firebase UIDs. The consent and quota projects only need Firestore and their service accounts. Do not enable client authentication, copy production data, or migrate existing consent records into these projects. The runtime rejects the previous named-database environment variables instead of silently falling back to production or a shared database.
+
+Deploy owner-only client rules for the synthetic financial fixture project; deny all clients in the consent and quota projects. These complete rules are **only** for the latter two projects:
 
 ```
 rules_version = '2';
@@ -17,7 +27,18 @@ service cloud.firestore {
 }
 ```
 
-The authorization writer needs get/create/update on the named database only; the reader needs get on that database and get/list on the default database. Prefer database-specific IAM conditions and separate service accounts. Google IAM bypasses Firestore Security Rules; verify actual access with both accounts, not only the console's display. Ensure writer cannot access or write the default database and neither account can write financial fixtures. If the required isolation or database configuration is unavailable, stop rather than fall back to the default database. Keep key credentials outside source control; no production credentials, no Editor/Owner grants. See [Firestore database management](https://firebase.google.com/docs/firestore/manage-databases) and [Firestore IAM](https://cloud.google.com/firestore/docs/security/iam).
+Create four different service accounts with least-privilege roles scoped to their own isolated project. The portfolio reader must not be an owner/editor and must not have writes.
+
+| Principal | Project | Required entity access |
+| --- | --- | --- |
+| Portfolio reader | fixture | get, list (no writes) |
+| Consent reader | consent | get only |
+| Consent writer | consent | get, create, update (no delete) |
+| Quota writer | rate | get, create, update (no delete) |
+
+Use project-local custom roles or the narrowest supported IAM permissions; verify the actual REST operations and deny all unnecessary permissions. No cross-project grants, inherited broad grants, service account impersonation, default Firebase Admin credentials, or notification credentials. Google IAM server access bypasses Firestore Security Rules. Verify access with each principal, including the negative matrix: all other projects denied, portfolio and consent readers cannot create/update/delete, and writers cannot change financial records. Use disposable test records only for explicit permission probes; an unexpected write or cross-project success blocks activation. Keep secrets outside source control. Runtime validates the four key JSON project IDs and exact distinct service-account email domains; this is a guard against misconfiguration, not proof of IAM.
+
+[Firestore free quota](https://firebase.google.com/docs/firestore/quotas) · [Firebase project limits](https://firebase.google.com/docs/projects/learn-more) · [Firestore IAM](https://cloud.google.com/firestore/docs/security/iam)
 
 ## 2. Stable preview branches and origins
 
@@ -28,18 +49,23 @@ Lita server variables (placeholders, not valid credentials):
 | Variable | Staging value |
 | --- | --- |
 | LTC_MCP_STAGING_ONLY | true |
-| FIREBASE_PROJECT_ID / LTC_MCP_STAGING_FIREBASE_PROJECT | same isolated Firebase project ID |
+| LTC_MCP_STAGING_STORAGE | split-projects |
+| FIREBASE_PROJECT_ID / LTC_MCP_STAGING_FIREBASE_PROJECT | isolated financial/auth fixture project ID |
+| LTC_MCP_STAGING_CONSENT_PROJECT | separate consent project ID |
+| LTC_MCP_STAGING_RATE_PROJECT | separate quota project ID |
+| LTC_MCP_STAGING_FIXTURE_UIDS | exactly two comma-separated synthetic Firebase UIDs A/B, no other users |
+| LTC_MCP_ALLOWED_CLIENT_IDS | one registered public fixture client ID |
 | LTC_MCP_STAGING_LITA_ORIGIN | exact HTTPS Lita preview origin |
 | LTC_MCP_STAGING_LTC_ORIGIN | exact HTTPS LTC preview origin |
 | LTC_MCP_RESOURCE | Lita preview origin + /api/ltc/mcp |
 | LTC_MCP_CONSENT_ORIGINS / LTC_MCP_ORY_LTC_ORIGIN | exact LTC preview origin |
-| LTC_MCP_CONSENT_DATABASE | mcp-consent-staging |
 | LTC_MCP_PROVIDER | ory |
 | LTC_MCP_ENABLED / LTC_MCP_CONSENT_ENABLED / LTC_MCP_ORY_ENABLED | false initially |
 | LTC_MCP_READ_SERVICE_ACCOUNT_JSON | dedicated fixture reader secret |
+| LTC_MCP_CONSENT_READ_SERVICE_ACCOUNT_JSON | separate read-only consent reader secret |
 | LTC_MCP_CONSENT_SERVICE_ACCOUNT_JSON | dedicated isolated grant writer secret |
 
-Configure Ory issuer, introspection and admin variables as described in [remote MCP guide](ltc-mcp-remote.md). Use a separate Ory development project/issuer or protected HTTPS Hydra environment, a manually registered test client and exact callback; the OSS lab's audience-only behavior does not prove RFC 8707 support. Verify actual resource-indicator behavior before onboarding external MCP clients. Do not assume managed production plans are free.
+Remove LTC_MCP_CONSENT_DATABASE and LTC_MCP_RATE_DATABASE from the isolated preview completely (even empty values are rejected). The four service account keys must belong to their specified projects; consent reader/writer must be different. Only the two fixture UIDs and one client are accepted. Configure Ory issuer, introspection and admin variables as described in [remote MCP guide](ltc-mcp-remote.md). Use a separate Ory development project/issuer or protected HTTPS Hydra environment, a manually registered test client and exact callback; the OSS lab's audience-only behavior does not prove RFC 8707 support. Verify actual resource-indicator behavior before onboarding external MCP clients. Do not assume managed production plans are free.
 
 LTC build variables: set the existing REACT_APP_* Firebase configuration to the isolated project, REACT_APP_MCP_STAGING_FIREBASE_PROJECT to the same project ID and REACT_APP_MCP_STAGING_LITA_ORIGIN / REACT_APP_MCP_STAGING_LTC_ORIGIN to the exact preview origins. Add the LTC preview origin to Firebase authorized domains and configure the issuer login/consent URLs to LTC preview /integraciones/autorizar. Do not use unrelated Lita features in the fixture build: MCP routing is isolated, other endpoints are not part of this staging work.
 
@@ -48,26 +74,25 @@ LTC build variables: set the existing REACT_APP_* Firebase configuration to the 
 - With all flags false, MCP metadata and POST must return 404; production must remain unavailable even if a remote flag is set accidentally (staging gate rejects production).
 - Confirm preview settings and credential scope, then enable only the isolated preview flags. Unauthenticated POST must return 401, incorrect Origin 403, correct metadata resource/audience. Confirm no secrets or PII appear in logs.
 - Use user A/B synthetic Firebase logins, authorize distinct scopes and perform real code exchange via Ory, then call both MCP tools. Confirm per-owner isolation, field masking, UID/path rejection, revocation and changed generation, invalid token, invalid audience, wrong verifier and expiry. Check that no financial writes are possible.
-- Configure durable distributed quotas and enforce them before external testing; existing warm-instance limiter is not a global protection. Keep staging limited to a controlled test client until those checks pass.
+- Verify persistent distributed quotas before external testing; no warm-instance fallback is allowed. Keep staging limited to a controlled test client until those checks pass.
 - Do not promote preview to production. Production activation needs a separate reviewed change to the hard staging gate, real client interoperability, production security review and an explicit decision.
 
-No provisioning, billing, secret changes, IAM/rules deployment, real client connection or live staging QA was performed by this PR. If any of these gates fails, set all feature flags false in the preview and redeploy; remove fixture credentials and delete only the explicitly designated disposable environment when finished.
+The runbook and runtime changes do not provision projects, enable billing, change secrets, deploy IAM/rules, or complete real client/live staging QA. If any of these gates fails, set all feature flags false in the preview and redeploy; remove fixture credentials and delete only the explicitly designated disposable environment when finished.
 
 [Vercel branch-specific variables](https://vercel.com/docs/environment-variables/manage-across-environments) · [Ory OAuth custom consent](https://www.ory.com/docs/oauth2-oidc/custom-login-consent/flow).
 
 ## 4. Distributed quota database (6.2b.5)
 
-Remote POST handlers now require a third, staging-only named database `mcp-rate-staging`. It must have deny-all client rules and a dedicated quota service account restricted by database-level IAM to get/create/update quota documents. Verify the account cannot read or write the financial default database or the consent database. Do not reuse the consent, financial reader, or notification service account. The code rejects identical credential emails where configured, but real IAM isolation must still be tested. Provisioning another named database and TTL may require billing; review quotas and costs before creating it. No Redis subscription is required.
+Remote POST handlers require the third isolated project's default database and dedicated quota writer. Use deny-all client rules and project-only IAM as specified above. Do not configure a paid TTL policy. This phase retains fixed UTC-minute compare-and-set accounting; it does not relax request quotas.
 
-Preview-only variables:
+Preview-only variables (in addition to section 2):
 
 | Variable | Required value |
 | --- | --- |
-| LTC_MCP_RATE_DATABASE | mcp-rate-staging |
-| LTC_MCP_RATE_SERVICE_ACCOUNT_JSON | dedicated quota writer credential for the fixture project |
+| LTC_MCP_RATE_SERVICE_ACCOUNT_JSON | dedicated quota writer credential for the quota project |
 | LTC_MCP_RATE_HMAC_KEY | random 32-byte secret encoded as 64 lowercase hex characters |
 
-Generate the secret locally with `openssl rand -hex 32` and enter it directly in the protected preview environment. Do not print or share it in chat/logs. Keep it stable across deployments; rotating it changes bucket keys and resets the current counters. Never reuse production credentials. Add a Firestore TTL policy for collection group `ltcMcpRate`, field `expiresAt`, in the quota database only. TTL cleanup is asynchronous and billable where applicable; it does not determine whether a quota window is active. Counters expire seven days after their last counted minute. Only pseudonymous HMAC document IDs, window, count and expiry are stored. No bearer token, client IP, raw UID, challenge, scope or financial value is persisted.
+Generate the secret locally with `openssl rand -hex 32` and enter it directly in the protected preview environment. Do not print or share it in chat/logs. Keep it stable across deployments; rotating it resets current counters and creates a new generation of keys. With a stable key and the two explicit fixture UIDs, there are at most 15 active counter document keys (three shared entry buckets plus six owner buckets per fixture). The same documents are reused every minute. The stored expiresAt is diagnostic metadata only; no TTL policy or automatic deletion is required. No bearer token, client IP, raw UID, challenge, scope or financial value is persisted. If rotating the fixture accounts/key, disable the preview first and clean up old test records using administrator tooling only after review. Do not give the runtime delete permission. Dispose of the explicitly dedicated projects after the test.
 
 ### Fixed UTC-minute staging budgets
 
@@ -85,9 +110,9 @@ Generate the secret locally with `openssl rand -hex 32` and enter it directly in
 
 Every counted request consumes its budget before performing the corresponding work; failed or rejected requests are not refunded. HTTP 429 includes Retry-After in seconds. Missing/malformed storage, missing credentials, ambiguous writes or exhausted CAS retries fail closed with HTTP 503. Fixed-window boundaries can allow two bursts across adjacent minutes. Firestore's atomic updateTime/exists preconditions prevent lost updates across Vercel instances. Four bounded retries address explicit conflicts, not unknown commit outcomes. There is no process-local fallback. Ory and consent browsers can read Retry-After via CORS. Metadata discovery, OPTIONS and unsupported GET/DELETE are not counted, and return no portfolio data.
 
-The pre-authentication budgets deliberately use fixed global keys instead of untrusted IP or token values, avoiding arbitrary document creation. A hostile caller can nevertheless exhaust the shared budget and temporarily block other users, including revocation; keep staging private/controlled, enforce Vercel or upstream WAF limits before the function, and use the existing emergency disable flags or upstream token revocation if the UI is unavailable. The limiter itself still consumes Google OAuth and Firestore calls; it is not a DDoS/cost shield. No public access or production activation is approved by these changes. Before onboarding, test a real quota database with concurrent requests across separate instances, validate TTL and IAM isolation, and confirm upstream throttling and emergency revocation. The CI tests use simulated Firestore preconditions, not actual deployed infrastructure.
+The pre-authentication budgets deliberately use fixed global keys instead of untrusted IP or token values, avoiding arbitrary document creation. A hostile caller can nevertheless exhaust the shared budget and temporarily block other users, including revocation; keep staging private/controlled, enforce Vercel or upstream WAF limits before the function, and use the existing emergency disable flags or upstream token revocation if the UI is unavailable. The limiter itself still consumes Google OAuth and Firestore calls; it is not a DDoS/cost shield. No public access or production activation is approved by these changes. Before onboarding, test a real quota database with concurrent requests across separate instances, validate counter reuse and IAM isolation, and confirm upstream throttling and emergency revocation. The CI tests use simulated Firestore preconditions, not actual deployed infrastructure.
 
-References: [Firestore conditional patch](https://cloud.google.com/firestore/docs/reference/rest/v1/projects.databases.documents/patch), [Firestore TTL](https://firebase.google.com/docs/firestore/ttl).
+References: [Firestore conditional patch](https://cloud.google.com/firestore/docs/reference/rest/v1/projects.databases.documents/patch), [Firestore free quota](https://firebase.google.com/docs/firestore/quotas).
 
 ## 5. Hosted HTTPS smoke runner (6.2b.6)
 
@@ -114,14 +139,14 @@ unset LTC_SMOKE_FIREBASE_A LTC_SMOKE_FIREBASE_B LTC_SMOKE_OAUTH_A LTC_SMOKE_OAUT
 
 Reports contain static check names and statuses only. The enabled runner verifies resource metadata, missing/invalid tokens, origin rejection, both authenticated consents, initialization and read-only tool discovery, exact synthetic balances/names by scope, native currency summaries, field allowlist, and rejection of arbitrary UID. Revocation is opt-in. Local JWT claim decoding is only a safety guard; server authentication is what validates signatures. This runner does not itself perform the browser OAuth code exchange, provision services, verify IAM, load-test the rate limit, or support protected-preview bypass credentials. Those are separate acceptance steps. Automated PR tests use mock HTTP responses and do not require secrets. A passing mock runner test is not a passing hosted smoke test.
 
-Cost gate: [Firestore pricing](https://firebase.google.com/docs/firestore/pricing) allows only one free database per project, so the two named databases and TTL operations require a billing review. [Vercel WAF rate limiting](https://vercel.com/docs/vercel-firewall/vercel-waf/rate-limiting) is plan-limited; review the available rule and use a host/path-scoped rule for only the isolated preview before activation. No cloud resources or billing changes are performed by this script.
+Cost gate: each purpose-specific project stays on Spark, uses one default database and no TTL policy. Fixed-minute rate limits are not daily free-tier limits: monitor the three projects' usage, run only the controlled fixture tests, and stop/disable before quotas are exhausted. A quota failure must fail closed, never trigger billing or a fallback. Verify the available upstream/Vercel protection and Ory hosting plan independently; if a paid plan or insufficient project slots are required, stop. No cloud resources or billing changes are performed by this script.
 
 
 ## 6. Phase 6.4a — hosted browser OAuth acceptance
 
 This is the next acceptance step, **not provisioning or a production release**. The previous runner required manually obtained OAuth access tokens. The new dependency-free Node 24 runner performs protected-resource discovery, finds the expected Ory authorization server, checks its exact issuer/authorization/token endpoints and advertised S256 support, and obtains two tokens with actual authorization-code exchanges. It sends the RFC 8707 `resource` parameter in both requests, without falling back to the legacy `audience` parameter.
 
-Prerequisites: complete sections 1–4, including billing review, isolated credentials, stable preview origins, upstream limits and disabled-mode smoke verification. Register one **public** fixture OAuth client (no client secret, authorization-code grant, no refresh grant), allow the three baseline scopes as applicable (`portfolio:read`, `portfolio:amounts`, `portfolio:names`; no history is requested here), set the exact permitted resource and register the exact loopback callback `http://127.0.0.1:16275/callback`. The port must be free on the desktop running the runner. Pre-authorize the same fixture client in LTC separately as fixture A and B using the exact grants in section 5; the existing bridge requires that consent record before approving the issuer consent challenge. Do not use a real account. Use a fresh browser session and verify the issuer and LTC staging origins before entering fixture credentials.
+Prerequisites: complete sections 1–4, including verification of Spark/project limits, isolated credentials, stable preview origins, upstream limits and disabled-mode smoke verification. Register one **public** fixture OAuth client (no client secret, authorization-code grant, no refresh grant), allow the three baseline scopes as applicable (`portfolio:read`, `portfolio:amounts`, `portfolio:names`; no history is requested here), set the exact permitted resource and register the exact loopback callback `http://127.0.0.1:16275/callback`. The port must be free on the desktop running the runner. Pre-authorize the same fixture client in LTC separately as fixture A and B using the exact grants in section 5; the existing bridge requires that consent record before approving the issuer consent challenge. Do not use a real account. Use a fresh browser session and verify the issuer and LTC staging origins before entering fixture credentials.
 
 From a trusted local checkout on macOS/Linux with a desktop browser:
 

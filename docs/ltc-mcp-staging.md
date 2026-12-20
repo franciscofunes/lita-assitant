@@ -115,3 +115,35 @@ unset LTC_SMOKE_FIREBASE_A LTC_SMOKE_FIREBASE_B LTC_SMOKE_OAUTH_A LTC_SMOKE_OAUT
 Reports contain static check names and statuses only. The enabled runner verifies resource metadata, missing/invalid tokens, origin rejection, both authenticated consents, initialization and read-only tool discovery, exact synthetic balances/names by scope, native currency summaries, field allowlist, and rejection of arbitrary UID. Revocation is opt-in. Local JWT claim decoding is only a safety guard; server authentication is what validates signatures. This runner does not itself perform the browser OAuth code exchange, provision services, verify IAM, load-test the rate limit, or support protected-preview bypass credentials. Those are separate acceptance steps. Automated PR tests use mock HTTP responses and do not require secrets. A passing mock runner test is not a passing hosted smoke test.
 
 Cost gate: [Firestore pricing](https://firebase.google.com/docs/firestore/pricing) allows only one free database per project, so the two named databases and TTL operations require a billing review. [Vercel WAF rate limiting](https://vercel.com/docs/vercel-firewall/vercel-waf/rate-limiting) is plan-limited; review the available rule and use a host/path-scoped rule for only the isolated preview before activation. No cloud resources or billing changes are performed by this script.
+
+
+## 6. Phase 6.4a — hosted browser OAuth acceptance
+
+This is the next acceptance step, **not provisioning or a production release**. The previous runner required manually obtained OAuth access tokens. The new dependency-free Node 24 runner performs protected-resource discovery, finds the expected Ory authorization server, checks its exact issuer/authorization/token endpoints and advertised S256 support, and obtains two tokens with actual authorization-code exchanges. It sends the RFC 8707 `resource` parameter in both requests, without falling back to the legacy `audience` parameter.
+
+Prerequisites: complete sections 1–4, including billing review, isolated credentials, stable preview origins, upstream limits and disabled-mode smoke verification. Register one **public** fixture OAuth client (no client secret, authorization-code grant, no refresh grant), allow the three baseline scopes as applicable (`portfolio:read`, `portfolio:amounts`, `portfolio:names`; no history is requested here), set the exact permitted resource and register the exact loopback callback `http://127.0.0.1:16275/callback`. The port must be free on the desktop running the runner. Pre-authorize the same fixture client in LTC separately as fixture A and B using the exact grants in section 5; the existing bridge requires that consent record before approving the issuer consent challenge. Do not use a real account. Use a fresh browser session and verify the issuer and LTC staging origins before entering fixture credentials.
+
+From a trusted local checkout on macOS/Linux with a desktop browser:
+
+- Set the non-secret staging origins, Firebase project, exact root issuer (including trailing slash if advertised), and client ID from section 5.
+- Provide the two freshly issued synthetic Firebase ID tokens (A and B) via the local environment as in section 5. No OAuth access tokens or client secret are needed. Use a private terminal; never put secrets in shell history or paste them into a chat, CI job, or issue.
+- Ensure the fixture enables only the isolated preview flags and the disabled-mode check has passed before activation.
+- Run:
+
+```sh
+LTC_SMOKE_SYNTHETIC_ONLY=yes LTC_SMOKE_BROWSER_OAUTH=yes node scripts/mcp-browser-oauth.mjs
+```
+
+The runner binds only to 127.0.0.1, starts one browser authorization at a time, generates independent random state and PKCE verifiers, times out after five minutes per callback, validates the callback and exchanges its code only at the expected issuer. The browser opens through the OS without printing the authorization URL. Complete fixture A's login/consent promptly. **Sign out of LTC staging and sign in as fixture B** for the second flow (issuer `prompt=login` alone does not reset a Firebase browser session). The opposite grants and fixture-specific data are validated by the existing hosted smoke checks. Fresh Firebase fixture tokens are required when those checks run; if they expire or are too old, restart with newly issued fixture tokens.
+
+For explicit fixture-only revocation after the other checks, use:
+
+```sh
+LTC_SMOKE_SYNTHETIC_ONLY=yes LTC_SMOKE_BROWSER_OAUTH=yes LTC_SMOKE_ALLOW_REVOKE=yes node scripts/mcp-browser-oauth.mjs revoke
+```
+
+This revokes fixture A's stored consent and verifies its token is denied while fixture B remains authorized. Reauthorize A before repeating. The runner never prints codes, tokens, raw responses, financial payloads or callback URLs, and never saves credentials to disk; the browser/OS may retain navigation history or session data, so close the browser fixture session and remove the tokens from the local environment afterward. No token is sent to any host discovered from untrusted metadata; redirects in programmatic requests are rejected, and the Firebase tokens are used only by the existing exact Lita consent endpoint.
+
+CI tests exercise the real loopback listener using an injected synthetic browser callback and mock HTTPS transport, covering issuer pinning, resource parameters in both exchanges, fresh PKCE, state/issuer/duplicate callback rejection, timeout and denial, refusal of unexpected refresh tokens/scopes, and the existing smoke contract. Passing CI is not evidence of a live hosted issuer/Firebase connection. A successful hosted run demonstrates one preregistered public client can use the resource-bearing flow; it does not prove a provider rejects every wrong-resource request (particularly if the provider assigns a default audience), registration support for third-party clients, real quota concurrency/IAM isolation, or ChatGPT/Codex/Claude cloud interoperability. Wrong-verifier/code-replay and wrong-audience checks remain in the local Hydra lab; verify those negative cases with the actual hosted provider before external onboarding. Production remains hard-disabled.
+
+References: [MCP authorization 2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization), [RFC 8707](https://www.rfc-editor.org/rfc/rfc8707.html), [RFC 8252](https://www.rfc-editor.org/rfc/rfc8252.html).

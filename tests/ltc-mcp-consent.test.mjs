@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {consentConfig,consentPath,parseConsentAction,makeConsent,consentAllows,publicConsent,consentStore} from '../src/lib/ltcMcpConsent.ts'
 const env={LTC_MCP_CONSENT_ENABLED:'true',LTC_MCP_RESOURCE:'https://lita.example/api/ltc/mcp',LTC_MCP_ISSUER:'https://auth.example',LTC_MCP_INTROSPECTION_URL:'https://auth.example/introspect',LTC_MCP_INTROSPECTION_CLIENT_ID:'resource',LTC_MCP_INTROSPECTION_CLIENT_SECRET:'secret',LTC_MCP_ALLOWED_CLIENT_IDS:'client,other',FIREBASE_PROJECT_ID:'test-project'}
-const config=consentConfig(env),now=10000
+const config={...consentConfig(env),project:'ltc-staging-fixture',consentProject:'ltc-staging-consent',rateProject:'ltc-staging-rate'},now=10000
 const grant={uid:'a',clientId:'client',scopes:['portfolio:read','portfolio:amounts'],issuedAt:now+1}
 const c=makeConsent('a','client',grant.scopes,config,now)
 test('disabled by default and owner/client paths are distinct',()=>{

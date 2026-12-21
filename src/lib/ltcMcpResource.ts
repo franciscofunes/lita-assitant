@@ -1,3 +1,4 @@
+import {stagingProjects,stagingCredentials,stagingCredential,type StorageRole} from './ltcMcpStaging.ts'
 import {parseScenarioArgs,scenarioResult,scenarioProperties} from './ltcMcpScenario.ts'
 import {createSign} from 'node:crypto'
 import {liveAnalytics} from './ltcMcpAnalytics.ts'
@@ -5,7 +6,7 @@ import {liveAnalytics} from './ltcMcpAnalytics.ts'
 export const SCOPES=['portfolio:read','portfolio:amounts','portfolio:names','portfolio:history'] as const
 export type Scope=typeof SCOPES[number]
 export const validScopeSet=(scopes:readonly Scope[])=>Array.isArray(scopes)&&new Set(scopes).size===scopes.length&&scopes.every(s=>SCOPES.includes(s))&&scopes.includes('portfolio:read')&&(!scopes.includes('portfolio:history')||scopes.includes('portfolio:amounts'))
-export type Config={resource:string,issuer:string,introspection:string,clientId:string,clientSecret:string,allowedClientIds:string[],project:string,allowedOrigins:string[],consentDatabase?:string,provider?:'ory',oryIntrospectionToken?:string}
+export type Config={resource:string,issuer:string,introspection:string,clientId:string,clientSecret:string,allowedClientIds:string[],project:string,allowedOrigins:string[],consentProject?:string,rateProject?:string,provider?:'ory',oryIntrospectionToken?:string}
 export type Grant={uid:string,scopes:Scope[],clientId:string,issuedAt:number,consentGeneration?:string}
 type Json=Record<string,unknown>
 const obj=(v:unknown):v is Json=>v!==null&&typeof v==='object'&&!Array.isArray(v)
@@ -24,12 +25,11 @@ export function remoteConfig(env:NodeJS.ProcessEnv=process.env):Config|null{
  const provider=env.LTC_MCP_PROVIDER==='ory'?'ory' as const:undefined
  const oryIntrospectionToken=env.LTC_MCP_ORY_INTROSPECTION_TOKEN
  if(provider&&(!oryIntrospectionToken||introspection.pathname!=='/admin/oauth2/introspect'))throw Error('CONFIG')
- const consentDatabase=env.LTC_MCP_CONSENT_DATABASE
- if(consentDatabase!==undefined&&!/^[a-z][a-z0-9-]{2,61}[a-z0-9]$/.test(consentDatabase))throw Error('CONFIG')
+ const staging=env.LTC_MCP_STAGING_ONLY==='true'?stagingProjects(env):undefined
  const allowedClientIds=list(env.LTC_MCP_ALLOWED_CLIENT_IDS||'')
  if(!/^[a-z0-9-]{5,100}$/.test(project)||(!provider&&(!clientId||!clientSecret))||!allowedClientIds.length)throw Error('CONFIG')
  const allowedOrigins=list(env.LTC_MCP_ALLOWED_ORIGINS||'').map(v=>{const u=https(v);if(u.origin!==v)throw Error('CONFIG');return v})
- return {resource:resource.href,issuer:provider?(env.LTC_MCP_ISSUER||'').trim():issuer.href.replace(/\/$/,''),introspection:introspection.href,clientId,clientSecret,allowedClientIds,project,allowedOrigins,...(consentDatabase?{consentDatabase}:{}),...(provider?{provider,oryIntrospectionToken}:{})}
+ return {resource:resource.href,issuer:provider?(env.LTC_MCP_ISSUER||'').trim():issuer.href.replace(/\/$/,''),introspection:introspection.href,clientId,clientSecret,allowedClientIds,project,allowedOrigins,...(staging?{consentProject:staging.consentProject,rateProject:staging.rateProject}:{}),...(provider?{provider,oryIntrospectionToken}:{})}
 }
 export function metadata(config:Config){
  return {resource:config.resource,authorization_servers:[config.issuer],scopes_supported:SCOPES,bearer_methods_supported:['header']}
@@ -122,12 +122,18 @@ export async function readPositions(config:Config,grant:Grant,access:string,requ
  return docs.map(d=>{if(!obj(d))throw Error('STORAGE_UNAVAILABLE');return publicPosition(d.fields,grant,analytics)})
 }
 // Dedicated service account only: never fall back to the push/admin account.
-export async function readOnlyAccessToken(config:Config,request:typeof fetch=fetch):Promise<string>{
- return serviceAccessToken(config,process.env.LTC_MCP_READ_SERVICE_ACCOUNT_JSON,request)
+export async function storageAccessToken(config:Config,role:StorageRole,request:typeof fetch=fetch,env:NodeJS.ProcessEnv=process.env):Promise<string>{
+ // Validate all four principals before any OAuth request, including the separate consent reader/writer.
+ stagingCredentials(config,env)
+ const credential=stagingCredential(config,role,env)
+ return serviceAccessToken(credential.project,credential.raw,request)
 }
-export async function serviceAccessToken(config:Config,credential:string|undefined,request:typeof fetch=fetch):Promise<string>{
+export async function readOnlyAccessToken(config:Config,request:typeof fetch=fetch):Promise<string>{
+ return storageAccessToken(config,'portfolio',request)
+}
+async function serviceAccessToken(project:string,credential:string,request:typeof fetch=fetch):Promise<string>{
  const raw=JSON.parse(credential||'null')
- if(!obj(raw)||raw.project_id!==config.project||typeof raw.client_email!=='string'||!raw.client_email.endsWith('.gserviceaccount.com')||typeof raw.private_key!=='string')throw Error('CONFIG')
+ if(!obj(raw)||raw.project_id!==project||typeof raw.client_email!=='string'||!raw.client_email.endsWith('@'+project+'.iam.gserviceaccount.com')||typeof raw.private_key!=='string')throw Error('CONFIG')
  const now=Math.floor(Date.now()/1000),b64=(v:object)=>Buffer.from(JSON.stringify(v)).toString('base64url')
  const assertion=b64({alg:'RS256',typ:'JWT'})+'.'+b64({iss:raw.client_email,scope:'https://www.googleapis.com/auth/datastore',aud:'https://oauth2.googleapis.com/token',iat:now,exp:now+600})
  const signer=createSign('RSA-SHA256');signer.update(assertion)

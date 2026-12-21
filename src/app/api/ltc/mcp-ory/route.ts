@@ -1,7 +1,7 @@
 import {createRateLimiter} from '@/lib/ltcMcpRate'
-import {stagingGate} from '@/lib/ltcMcpStaging'
+import {stagingGate,isStagingFixture} from '@/lib/ltcMcpStaging'
 import {verifyLtcFirebaseToken} from '@/lib/statementAuth'
-import {boundedJson,readOnlyAccessToken} from '@/lib/ltcMcpResource'
+import {boundedJson,storageAccessToken} from '@/lib/ltcMcpResource'
 import {consentStore} from '@/lib/ltcMcpConsent'
 import {oryConfig,parseOryAction,inspectChallenge,consentSession,issuerRedirect,oryRequest} from '@/lib/ltcMcpOry'
 export const runtime='nodejs'
@@ -28,6 +28,7 @@ export async function POST(req:Request){
  }catch{return json(origin,503,{error:'Control de solicitudes no disponible.'})}
  let uid:string
  try{uid=await verifyLtcFirebaseToken(req.headers.get('authorization'),600)}catch{return json(origin,401,{error:'Volvé a iniciar sesión en LTC y reiniciá la conexión desde el asistente.'})}
+ if(!isStagingFixture(uid))return json(origin,403,{error:'Usuario de prueba no autorizado.'})
  try{
   const owner=await rate('ory-owner',uid)
   if(!owner.allowed)return json(origin,429,{error:'Demasiadas solicitudes. Reintentá en unos segundos.'},{'Retry-After':String(owner.retryAfter)})
@@ -42,7 +43,7 @@ export async function POST(req:Request){
   if(input.action==='reject')body={error:'access_denied',error_description:'User denied access'}
   else if(input.phase==='login')body={subject:uid,remember:false}
   else{
-   const access=await readOnlyAccessToken(cfg.config)
+   const access=await storageAccessToken(cfg.config,'consentRead')
    const record=await consentStore(cfg.config,access).get(uid,view.clientId)
    body=consentSession(record?.consent??null,uid,view.clientId,view.scopes,cfg.config)
   }

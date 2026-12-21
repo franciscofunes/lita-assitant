@@ -1,7 +1,7 @@
 import {createRateLimiter} from '@/lib/ltcMcpRate'
-import {stagingGate} from '@/lib/ltcMcpStaging'
+import {stagingGate,isStagingFixture} from '@/lib/ltcMcpStaging'
 import {verifyLtcFirebaseToken} from '@/lib/statementAuth'
-import {boundedJson,serviceAccessToken} from '@/lib/ltcMcpResource'
+import {boundedJson,storageAccessToken} from '@/lib/ltcMcpResource'
 import {consentConfig,consentStore,parseConsentAction,makeConsent,publicConsent} from '@/lib/ltcMcpConsent'
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
@@ -29,6 +29,7 @@ export async function POST(req:Request){
  }catch{return json(origin,503,{error:'Control de solicitudes no disponible.'})}
  let uid:string
  try{uid=await verifyLtcFirebaseToken(req.headers.get('authorization'));if(!/^[A-Za-z0-9_-]{1,128}$/.test(uid))throw Error()}catch{return json(origin,401,{error:'Sesión inválida.'})}
+ if(!isStagingFixture(uid))return json(origin,403,{error:'Usuario de prueba no autorizado.'})
  let action:ReturnType<typeof parseConsentAction>
  try{if(!req.headers.get('content-type')?.startsWith('application/json'))throw Error();action=parseConsentAction(await boundedJson(req,4096),config)}catch{return json(origin,400,{error:'Solicitud inválida.'})}
  try{
@@ -37,7 +38,7 @@ export async function POST(req:Request){
  }catch{return json(origin,503,{error:'Control de solicitudes no disponible.'})}
  try{
   // Dedicated grant writer credential. Never reuse portfolio reader or push account.
-  const access=await serviceAccessToken(config,process.env.LTC_MCP_CONSENT_SERVICE_ACCOUNT_JSON)
+  const access=await storageAccessToken(config,action.action==='list'?'consentRead':'consentWrite')
   const store=consentStore(config,access)
   if(action.action==='list'){
    const rows=await Promise.all(config.allowedClientIds.map(async id=>publicConsent((await store.get(uid,id))?.consent??null,id,config!)))

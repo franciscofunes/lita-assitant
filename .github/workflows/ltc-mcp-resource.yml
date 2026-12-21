@@ -19,6 +19,7 @@ on:
       - 'tests/ltc-mcp-analytics.test.mjs'
       - 'scripts/mcp-hosted-smoke.mjs'
       - 'scripts/mcp-staging-preflight.mjs'
+      - 'scripts/mcp-staging-iam-writes.mjs'
       - 'tests/ltc-mcp-staging-preflight.test.mjs'
       - 'scripts/mcp-browser-oauth.mjs'
       - 'tests/ltc-mcp-browser-oauth.test.mjs'

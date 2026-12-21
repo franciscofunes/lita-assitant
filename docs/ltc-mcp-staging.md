@@ -1,4 +1,4 @@
-# MCP staging isolation and deployment gate (6.4c.1)
+# MCP staging isolation and deployment gate (6.4c.2)
 
 The disposable Hydra CI lab passed, but that lab uses simulated Firebase identity and Firestore. This runbook prepares a separate hosted test environment; it does not provision anything or enable production. Do not reuse real account data or credentials.
 
@@ -8,8 +8,8 @@ The disposable Hydra CI lab passed, but that lab uses simulated Firebase identit
 | --- | --- |
 | 6.4a hosted OAuth browser acceptance runner | Merged; local callback, mocked HTTPS and CI passed; deployed OAuth not yet tested |
 | 6.4b Spark-compatible project separation | Merged; mocked IAM/token/storage and CI passed; three real projects not yet provisioned |
-| 6.4c.1 read-only cloud preflight | Implemented; live execution requires authenticated operator and three isolated projects |
-| 6.4c.2 provisioning and IAM write-denial verification | Pending; confirm project slots, Spark/no billing, roles, rules and synthetic fixtures |
+| 6.4c.1 read-only cloud preflight | Merged; live execution requires authenticated operator and three isolated projects |
+| 6.4c.2 provisioning and IAM write-denial verification | Probe implemented; actual provisioning/live run blocked pending authenticated account, project slots, no billing, inherited IAM, rules and fixtures |
 | 6.4c.3 isolated Ory + preview acceptance | Pending; confirm free developer plan supports required custom flow and actual RFC 8707, stable origins, protection and disabled smoke |
 | 6.4d real hosted OAuth and third-party client tests | Pending; two-owner scope, revocation, provider negatives and quota concurrency |
 | Production remote activation | Blocked by hard staging gate and separate security/review decision |
@@ -215,3 +215,31 @@ Limits of this check: direct IAM binding inspection cannot prove inherited/group
 Ory provider selection: the vendor advertises a free Developer plan and OAuth authorization-code support; this is **not** evidence that a particular account/project supports the required custom consent bridge. Confirm it supports exact login/consent URLs, the protected admin/introspection APIs, public client registration, and resource indicators before setting any flag true. If any feature needs a paid plan, stop rather than upgrading automatically or relaxing validation. The existing local pinned Hydra integration remains the zero-cost code-flow lab, not hosted acceptance.
 
 References: [gcloud billing projects describe](https://cloud.google.com/sdk/gcloud/reference/billing/projects/describe), [Firestore database listing](https://cloud.google.com/sdk/gcloud/reference/firestore/databases/list), [Firestore TTL listing](https://cloud.google.com/sdk/gcloud/reference/firestore/fields/ttls/list), [Cloud Billing API](https://cloud.google.com/billing/docs/reference/rest/v1/ProjectBillingInfo), [Ory Network developer projects](https://www.ory.com/docs/network/getting-started), [Ory resource indicator contract](https://www.ory.com/docs/reference/openapi/o-auth-2-authorize).
+
+
+## 8. Phase 6.4c.2 — live, disposable IAM write verification
+
+Provisioning and the actual live probe remain pending authenticated Google account access and available free project slots. Do not assume a successful CI run proves effective permissions or authorizes activation.
+
+After completing sections 1 and 7, have the authorized staging operator review effective inherited IAM and client rules, then create exactly one **disposable** document at the fixed path `ltcMcpIamProbe/guard` in each of the three default databases. Set only the string field `marker` to `ltc-mcp-iam-probe-v1`. This collection must be reserved exclusively for this probe and contain no real data, no business records, no document subcollections and no client-accessible rules. These are separate from the read-only preflight sentinel.
+
+From the same trusted local environment as section 7, with all feature flags still explicitly false and all four dedicated credentials already supplied privately, run:
+
+```sh
+LTC_MCP_PREFLIGHT_ACK=yes LTC_MCP_IAM_WRITE_ACK=yes node scripts/mcp-staging-iam-writes.mjs
+```
+
+This explicit acknowledgement authorizes actual create/update/delete **attempts** on disposable fixtures only. The command reruns the entire read-only preflight before any write and verifies each guard's exact name, marker-only contents and update timestamp. All attempted updates/deletes use an exact last-update precondition; new documents use randomized IDs beginning with `iam-`. No user documents or financial collections are accessed. Stop immediately on any missing, malformed or non-disposable guard.
+
+| Principal | Own project expected | Other two projects expected |
+| --- | --- | --- |
+| Portfolio reader | Create/update/delete denied | Create/update/delete denied |
+| Consent reader | Create/update/delete denied | Create/update/delete denied |
+| Consent writer | Create/update/read-back allowed; delete denied | Create/update/delete denied |
+| Quota writer | Create/update/read-back allowed; delete denied | Create/update/delete denied |
+
+The runner attempts all 32 expected denies first and requires exactly HTTP 403 on each; any success, 404, precondition failure, or other response is a failed gate. A successful unexpected write or deletion may change a disposable probe record; stop and investigate privileges, then reseed the fixture as necessary. Only after the negative matrix passes does it create and update one unique record in each writer's own project, read back its marker and finally verify that all three original guards remain unchanged. This performs at most four intended successful writes per run and never retries a write automatically; response loss may leave a disposable document. An authorized operator must inspect and clean up the probe-only `iam-*` documents after the run, using their own administrative access; never grant delete access to the four app accounts for cleanup. Do not enable billing or TTL.
+
+Tests mock Google REST and gcloud while exercising the actual permission matrix, ordering, preflight, explicit acknowledgement, guard validation, preconditions, denied writer, unexpected access and read-back checks. A live pass is point-in-time evidence for these exact roles and operations; it is not proof of every effective IAM permission, group inheritance, client rule, concurrent quota behavior, provider capability, or live OAuth. Do not activate any feature until the other roadmap gates pass.
+
+References: [Firestore createDocument](https://docs.cloud.google.com/firestore/docs/reference/rest/v1/projects.databases.documents/createDocument), [Firestore patch](https://docs.cloud.google.com/firestore/docs/reference/rest/v1/projects.databases.documents/patch), [Firestore delete](https://docs.cloud.google.com/firestore/docs/reference/rest/v1/projects.databases.documents/delete).

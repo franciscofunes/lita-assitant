@@ -1,6 +1,18 @@
-# MCP staging isolation and deployment gate (6.4b)
+# MCP staging isolation and deployment gate (6.4c.1)
 
 The disposable Hydra CI lab passed, but that lab uses simulated Firebase identity and Firestore. This runbook prepares a separate hosted test environment; it does not provision anything or enable production. Do not reuse real account data or credentials.
+
+## Roadmap status
+
+| Phase | Evidence / status |
+| --- | --- |
+| 6.4a hosted OAuth browser acceptance runner | Merged; local callback, mocked HTTPS and CI passed; deployed OAuth not yet tested |
+| 6.4b Spark-compatible project separation | Merged; mocked IAM/token/storage and CI passed; three real projects not yet provisioned |
+| 6.4c.1 read-only cloud preflight | Implemented; live execution requires authenticated operator and three isolated projects |
+| 6.4c.2 provisioning and IAM write-denial verification | Pending; confirm project slots, Spark/no billing, roles, rules and synthetic fixtures |
+| 6.4c.3 isolated Ory + preview acceptance | Pending; confirm free developer plan supports required custom flow and actual RFC 8707, stable origins, protection and disabled smoke |
+| 6.4d real hosted OAuth and third-party client tests | Pending; two-owner scope, revocation, provider negatives and quota concurrency |
+| Production remote activation | Blocked by hard staging gate and separate security/review decision |
 
 ## 1. Three isolated Spark-capable Firebase projects (6.4b)
 
@@ -65,7 +77,7 @@ Lita server variables (placeholders, not valid credentials):
 | LTC_MCP_CONSENT_READ_SERVICE_ACCOUNT_JSON | separate read-only consent reader secret |
 | LTC_MCP_CONSENT_SERVICE_ACCOUNT_JSON | dedicated isolated grant writer secret |
 
-Remove LTC_MCP_CONSENT_DATABASE and LTC_MCP_RATE_DATABASE from the isolated preview completely (even empty values are rejected). The four service account keys must belong to their specified projects; consent reader/writer must be different. Only the two fixture UIDs and one client are accepted. Configure Ory issuer, introspection and admin variables as described in [remote MCP guide](ltc-mcp-remote.md). Use a separate Ory development project/issuer or protected HTTPS Hydra environment, a manually registered test client and exact callback; the OSS lab's audience-only behavior does not prove RFC 8707 support. Verify actual resource-indicator behavior before onboarding external MCP clients. Do not assume managed production plans are free.
+Remove LTC_MCP_CONSENT_DATABASE and LTC_MCP_RATE_DATABASE from the isolated preview completely (even empty values are rejected). The four service account keys must belong to their specified projects; consent reader/writer must be different. Only the two fixture UIDs and one client are accepted. Configure Ory issuer, introspection and admin variables as described in [remote MCP guide](ltc-mcp-remote.md). Ory advertises a free Developer project with OAuth authorization-code capability. Verify custom login/consent and protection limits in the actual account before choosing it. Use a separate Ory development project/issuer or protected HTTPS Hydra environment, a manually registered test client and exact callback; the pinned OSS lab's audience-only behavior does not prove RFC 8707 support. Newer Ory deployments document a resource-indicators feature flag; enable it only in the isolated development project and test the exact behavior. Do not replace the pinned lab with an unverified image tag. Verify actual resource-indicator behavior before onboarding external MCP clients. Do not assume managed production plans are free.
 
 LTC build variables: set the existing REACT_APP_* Firebase configuration to the isolated project, REACT_APP_MCP_STAGING_FIREBASE_PROJECT to the same project ID and REACT_APP_MCP_STAGING_LITA_ORIGIN / REACT_APP_MCP_STAGING_LTC_ORIGIN to the exact preview origins. Add the LTC preview origin to Firebase authorized domains and configure the issuer login/consent URLs to LTC preview /integraciones/autorizar. Do not use unrelated Lita features in the fixture build: MCP routing is isolated, other endpoints are not part of this staging work.
 
@@ -172,3 +184,34 @@ This revokes fixture A's stored consent and verifies its token is denied while f
 CI tests exercise the real loopback listener using an injected synthetic browser callback and mock HTTPS transport, covering issuer pinning, resource parameters in both exchanges, fresh PKCE, state/issuer/duplicate callback rejection, timeout and denial, refusal of unexpected refresh tokens/scopes, and the existing smoke contract. Passing CI is not evidence of a live hosted issuer/Firebase connection. A successful hosted run demonstrates one preregistered public client can use the resource-bearing flow; it does not prove a provider rejects every wrong-resource request (particularly if the provider assigns a default audience), registration support for third-party clients, real quota concurrency/IAM isolation, or ChatGPT/Codex/Claude cloud interoperability. Wrong-verifier/code-replay and wrong-audience checks remain in the local Hydra lab; verify those negative cases with the actual hosted provider before external onboarding. Production remains hard-disabled.
 
 References: [MCP authorization 2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization), [RFC 8707](https://www.rfc-editor.org/rfc/rfc8707.html), [RFC 8252](https://www.rfc-editor.org/rfc/rfc8252.html).
+
+
+## 7. Phase 6.4c.1 — live, read-only staging preflight
+
+Use this before any preview flags are enabled. It is a local operator tool and does **not** create projects, enable billing/APIs, grant roles, change rules, seed documents, deploy or perform financial writes. The checked-in tests mock Google Cloud commands and HTTP; actual cloud execution requires a locally authenticated Google Cloud CLI and the four staging service-account credentials.
+
+1. Confirm three available Firebase project slots in the Google account and create only the three intended Spark/no-billing projects from section 1. Stop if you are prompted for billing or a paid plan. Do not modify existing production projects.
+2. Create exactly one standard Native default database in each, with no TTL policies. Establish rules, roles and synthetic fixture users from sections 1–2. Each of the four accounts must have a single, unconditional, project-local custom IAM role whose permission set is exactly the entity permissions specified in section 1. The roles use the permission names `datastore.entities.get`, `datastore.entities.list`, `datastore.entities.create`, `datastore.entities.update` as applicable. Do not use predefined owner/editor roles or cross-project grants. Verify permissions required by the actual Google API; if the narrow role does not work, investigate rather than broadening it automatically.
+3. In each of the three projects' default databases, create an administrative disposable sentinel document at `ltcMcpPreflight/probe` with only one string field `marker` = `ltc-mcp-staging-preflight-v1`. Keep this collection limited to that one sentinel. No real financial values, accounts or permissions are stored there. Client rules must not allow access to the sentinel.
+4. Authenticate the Google Cloud CLI locally using the intended account with read access to the projects, billing metadata, database/TTL metadata, IAM policy and custom role descriptions. Inspect the selected account before running the script. It invokes fixed, project-scoped read-only commands and does not initiate sign-in or ask for additional permissions. No live credentials on CI; no keys or operator tokens in this repository, chat, command history or artifacts.
+5. Supply the four dedicated service-account JSON values privately in the local environment (same variable names as section 2 and section 4). Supply only the actual staging project IDs, the two synthetic UIDs and the explicitly false activation flags. The following placeholders must be replaced with the actual isolated values:
+
+```sh
+export LTC_MCP_STAGING_ONLY=true
+export LTC_MCP_STAGING_STORAGE=split-projects
+export FIREBASE_PROJECT_ID=ltc-staging-fixture
+export LTC_MCP_STAGING_FIREBASE_PROJECT="$FIREBASE_PROJECT_ID"
+export LTC_MCP_STAGING_CONSENT_PROJECT=ltc-staging-consent
+export LTC_MCP_STAGING_RATE_PROJECT=ltc-staging-rate
+export LTC_MCP_STAGING_FIXTURE_UIDS=fixture-a,fixture-b
+export LTC_MCP_ENABLED=false LTC_MCP_CONSENT_ENABLED=false LTC_MCP_ORY_ENABLED=false
+LTC_MCP_PREFLIGHT_ACK=yes node scripts/mcp-staging-preflight.mjs
+```
+
+Do not set the legacy database variables even to empty values. The runner checks each project's active state, no associated billing account, exactly one Native standard default database and absence of TTL configuration. It inspects the direct project IAM policy and custom roles for the four service-account principals, rejecting shared, cross-project, broader or conditional bindings. It then mints each account's short-lived datastore token and reads only the synthetic sentinel. Own-project GET must succeed and match the marker; cross-project GET must return HTTP 403 (404 is not proof of denial). Only the portfolio reader may list its own sentinel collection. Responses, project/account IDs, token values, CLI stdout/stderr and credentials are not printed. It fails closed if any check is ambiguous.
+
+Limits of this check: direct IAM binding inspection cannot prove inherited/group/conditional policies elsewhere, nor does a successful GET prove write denial or exact effective permissions. No writes are attempted, including writes to financial collections. Before activation, separately review effective inherited IAM and explicitly verify positive create/update for the consent and quota writers and negative create/update/delete for the readers and cross-project principals on dedicated disposable test records only. Inspect client rules, real fixture data, project/plan usage and upstream protection. The preflight is a point-in-time check; repeat after IAM or billing changes and before activating. It is not a substitute for real hosted OAuth, resource-indicator negative tests or production review.
+
+Ory provider selection: the vendor advertises a free Developer plan and OAuth authorization-code support; this is **not** evidence that a particular account/project supports the required custom consent bridge. Confirm it supports exact login/consent URLs, the protected admin/introspection APIs, public client registration, and resource indicators before setting any flag true. If any feature needs a paid plan, stop rather than upgrading automatically or relaxing validation. The existing local pinned Hydra integration remains the zero-cost code-flow lab, not hosted acceptance.
+
+References: [gcloud billing projects describe](https://cloud.google.com/sdk/gcloud/reference/billing/projects/describe), [Firestore database listing](https://cloud.google.com/sdk/gcloud/reference/firestore/databases/list), [Firestore TTL listing](https://cloud.google.com/sdk/gcloud/reference/firestore/fields/ttls/list), [Cloud Billing API](https://cloud.google.com/billing/docs/reference/rest/v1/ProjectBillingInfo), [Ory Network developer projects](https://www.ory.com/docs/network/getting-started), [Ory resource indicator contract](https://www.ory.com/docs/reference/openapi/o-auth-2-authorize).

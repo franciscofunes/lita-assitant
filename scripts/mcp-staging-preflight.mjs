@@ -68,7 +68,7 @@ export async function auditProjects(config,env,{run=gcloudRead,report=()=>{}}={}
   report(label+' project: direct service-account IAM bindings match the least-privilege matrix')
  }
 }
-async function responseJson(response,stage){
+export async function responseJson(response,stage){
  requireCheck(response.ok,stage+' failed (HTTP '+response.status+')')
  const reader=response.body?.getReader()
  requireCheck(reader,'Missing response body')

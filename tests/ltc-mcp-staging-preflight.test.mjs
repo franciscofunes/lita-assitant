@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {generateKeyPairSync} from 'node:crypto'
 import {preflightConfig,runPreflight} from '../scripts/mcp-staging-preflight.mjs'
+import {runIamWriteProbe} from '../scripts/mcp-staging-iam-writes.mjs'
 const project='ltc-staging-fixture',consentProject='ltc-staging-consent',rateProject='ltc-staging-rate'
 const projects=[project,consentProject,rateProject]
 const {privateKey}=generateKeyPairSync('rsa',{modulusLength:2048,privateKeyEncoding:{type:'pkcs8',format:'pem'},publicKeyEncoding:{type:'spki',format:'pem'}})
@@ -99,4 +100,108 @@ test('unknown command output and invalid configuration fail closed before probes
  const f=fixture()
  await assert.rejects(runPreflight(env,{...f,run:async()=>null}))
  assert.equal(f.calls.length,0)
+})
+
+const IAM_MARKER='ltc-mcp-iam-probe-v1'
+const IAM_TIME='2026-01-01T00:00:00Z'
+const IAM_UPDATED_TIME='2026-01-01T00:00:01Z'
+const iamEnv={...env,LTC_MCP_IAM_WRITE_ACK:'yes'}
+function iamFixture({preflight={},badGuard=false,denyStatus=403,allowReader=false,allowCross=false,allowDelete=false,denyWriter=false,badReadback=false,changedGuard=false}={}){
+ const base=fixture(preflight),writes=[],reads=[],documents=new Map()
+ const markerFields=marker=>({marker:{stringValue:marker}})
+ const doc=(p,id,marker=IAM_MARKER,time=IAM_TIME)=>({name:'projects/'+p+'/databases/(default)/documents/ltcMcpIamProbe/'+id,fields:markerFields(marker),updateTime:time})
+ const request=async(url,init)=>{
+  if(!String(url).includes('/documents/ltcMcpIamProbe'))return base.request(url,init)
+  const u=new URL(url),segments=u.pathname.split('/'),p=segments[3]
+  const a=principals.find(a=>'Bearer token-'+a.role===init.headers.Authorization)
+  assert.ok(a&&projects.includes(p))
+  assert.equal(u.origin,'https://firestore.googleapis.com')
+  assert.equal(init.redirect,'error')
+  assert.equal(segments.slice(4,8).join('/'),'databases/(default)/documents/ltcMcpIamProbe')
+  const id=segments[8]??u.searchParams.get('documentId'),key=p+'/'+id
+  if(init.method==='GET'){
+   assert.equal(p,a.project)
+   reads.push({p,id})
+   if(id==='guard'){
+    const d=doc(p,id,badGuard&&p===rateProject?'not-a-fixture':IAM_MARKER,changedGuard&&reads.filter(r=>r.p===p&&r.id==='guard').length>1?IAM_UPDATED_TIME:IAM_TIME)
+    return Response.json(d)
+   }
+   assert.ok(documents.has(key))
+   return Response.json(badReadback?doc(p,id,'incorrect',IAM_UPDATED_TIME):documents.get(key))
+  }
+  const body=init.body?JSON.parse(init.body):null
+  writes.push({role:a.role,p,id,method:init.method})
+  if(init.method==='POST'){
+   assert.match(id,/^iam-[0-9a-f-]{36}-[a-zA-Z]+-(?:positive|[0-2])$/)
+   assert.deepEqual(body,{fields:markerFields(IAM_MARKER)})
+  }else{
+   assert.ok(id==='guard'||id.endsWith('-positive'))
+   assert.equal(u.searchParams.get('currentDocument.updateTime'),IAM_TIME)
+   if(init.method==='PATCH'){
+    assert.equal(u.searchParams.get('updateMask.fieldPaths'),'marker')
+    assert.deepEqual(body,{fields:markerFields(IAM_MARKER+'-updated')})
+   }else assert.equal(init.method,'DELETE')
+  }
+  const allowed=a.project===p&&['consentWrite','rate'].includes(a.role)&&init.method!=='DELETE'
+  if(!allowed){
+   if(allowReader&&a.role==='portfolio'&&a.project===p&&init.method==='POST')return Response.json(doc(p,id))
+   if(allowCross&&a.project!==p&&init.method==='PATCH')return Response.json(doc(p,id))
+   if(allowDelete&&init.method==='DELETE')return Response.json({})
+   return new Response(null,{status:denyStatus})
+  }
+  if(denyWriter)return new Response(null,{status:403})
+  if(init.method==='POST'){
+   assert.ok(!documents.has(key)&&id.endsWith('-positive'))
+   documents.set(key,doc(p,id))
+  }else{
+   assert.ok(documents.has(key)&&id.endsWith('-positive'))
+   documents.set(key,doc(p,id,IAM_MARKER+'-updated',IAM_UPDATED_TIME))
+  }
+  return Response.json(documents.get(key))
+ }
+ return {...base,request,writes,reads,documents}
+}
+test('IAM write probe executes all 32 negative cases before two create/update/read-back sequences',async()=>{
+ const f=iamFixture()
+ await runIamWriteProbe(iamEnv,f)
+ assert.equal(f.writes.length,36)
+ assert.equal(f.documents.size,2)
+ assert.equal(f.writes.slice(0,32).filter(x=>x.method==='DELETE').length,12)
+ assert.ok(f.writes.slice(0,32).every(x=>!x.id.endsWith('-positive')))
+ assert.deepEqual(f.writes.slice(32).map(x=>x.method),['POST','PATCH','POST','PATCH'])
+ assert.equal(f.reads.filter(x=>x.id==='guard').length,6)
+ assert.equal(f.reads.filter(x=>x.id.endsWith('-positive')).length,2)
+ assert.ok(f.reports.every(s=>!s.includes('@')&&!s.includes('iam-')))
+})
+test('IAM write gate requires explicit additional acknowledgement, read-only preflight and valid guards in all projects',async()=>{
+ for(const [patch,opts] of [
+  [{LTC_MCP_IAM_WRITE_ACK:undefined},{}],
+  [{LTC_MCP_ORY_ENABLED:'true'},{}],
+  [{},{preflight:{billing:true}}],
+  [{},{badGuard:true}]
+ ]){
+  const f=iamFixture(opts)
+  await assert.rejects(runIamWriteProbe({...iamEnv,...patch},f))
+  assert.equal(f.writes.length,0)
+ }
+})
+test('IAM write gate fails closed on unexpected reader, cross-project, delete and ambiguous 404 responses',async()=>{
+ for(const opts of [{allowReader:true},{allowCross:true},{allowDelete:true},{denyStatus:404}]){
+  const f=iamFixture(opts)
+  await assert.rejects(runIamWriteProbe(iamEnv,f),/not explicitly denied/)
+  assert.ok(f.writes.every(x=>!x.id.endsWith('-positive')))
+ }
+})
+test('IAM write gate rejects missing writer permissions and incorrect read-back',async()=>{
+ for(const opts of [{denyWriter:true},{badReadback:true}]){
+  const f=iamFixture(opts)
+  await assert.rejects(runIamWriteProbe(iamEnv,f))
+  assert.ok(f.writes.length>32)
+  assert.ok(f.writes.length<36)
+ }
+})
+test('IAM write gate rejects guard changes after the probe',async()=>{
+ const f=iamFixture({changedGuard:true})
+ await assert.rejects(runIamWriteProbe(iamEnv,f),/guard changed/)
+ assert.equal(f.writes.length,36)
 })

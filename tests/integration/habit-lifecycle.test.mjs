@@ -127,21 +127,20 @@ test('actual handler: authorization, consent and completed-habit checks precede 
  assert.equal((await OPTIONS(new Request('https://holalita.vercel.app',{headers:{origin}}))).status,204)
 })
 
-test('provider outage leaves question intact; retry falls back and opt-out never reads history or persists memory',async t=>{
+test('provider outage permits local question and base XP exactly once without history',async t=>{
  const f=fixture(t)
- assert.equal((await f.request({useHistory:false})).status,200)
  f.reply(()=>json({},429))
- const failed=await f.request({action:'evaluate',answer,useHistory:false})
- assert.equal(failed.status,503);assert.equal(f.commits.length,0)
- assert.equal(f.docs.get(f.entry()).fields.feedback.stringValue,'')
- assert.equal(f.docs.has(f.summary),false)
- f.reply(({provider})=>provider.includes('-a.')?json({},503):json({choices:[{message:{content:evaluation}}]}))
- const retry=await f.request({action:'evaluate',answer,useHistory:false})
- assert.equal(retry.status,200);assert.equal(retry.body.challenge.award.xp,20)
+ const opened=await f.request({useHistory:false})
+ assert.equal(opened.status,200);assert.ok(opened.body.challenge.question)
+ const completed=await f.request({action:'evaluate',answer,useHistory:false})
+ assert.equal(completed.status,200);assert.equal(completed.body.challenge.award.xp,10)
+ assert.equal(completed.body.challenge.award.bonus,0)
  assert.equal(f.docs.get(f.entry()).fields.knowledgeObservation,undefined)
  assert.equal(f.calls.filter(c=>c.path.endsWith(':runQuery')).length,0)
- assert.ok(f.modelCalls.some(c=>c.provider==='synthetic-ai-b.invalid'))
- assert.equal(number(f.docs.get(f.summary),'xp'),20)
+ assert.equal(number(f.docs.get(f.summary),'xp'),10)
+ assert.equal((await f.request({action:'evaluate',answer,useHistory:false})).status,200)
+ assert.equal(f.commits.length,1)
+ assert.equal(number(f.docs.get(f.summary),'xp'),10)
 })
 
 test('repeated draft is rejected, fallback accepted; sensitive habits never earn quiz bonus or observation',async t=>{

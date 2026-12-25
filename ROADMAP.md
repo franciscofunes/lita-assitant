@@ -25,3 +25,7 @@ Use GitHub and Vercel connectors for live state; existing test suites for determ
 
 ## Handoff
 Next: P1, verify fallback reflection regression and production; preserve answer drafts and plan explicit provenance. Optional history recovery is merged. Local fallback uses existing reflection mode to avoid a Firestore rules migration; explicit provenance remains pending. CI and production verification remain pending. P2 must persist rubric without granting new XP on replay. Existing records without rubric remain ungraded/unknown, not zero.
+
+## Cross-repo checkpoint
+- LTC PR [#369](https://github.com/franciscofunes/lleva-tus-cuentas/pull/369): draft recovery implemented, review/CI pending. Session storage, 30-minute restore window, matching account/habit/period/question; no automatic submission. Expiration checked on access, not guaranteed physical deletion at deadline. Verify production and privacy lifecycle before closing P1.
+- Next: explicit fallback provenance and evaluation status, with compatible Firestore rules rollout.

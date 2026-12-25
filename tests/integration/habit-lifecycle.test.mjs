@@ -19,7 +19,7 @@ function fixture(t){
  const uid='synthetic-'+(++seq),owner='users/'+uid
  const docs=new Map(),calls=[],modelCalls=[],commits=[]
  let stamp=0,providerReply=({context})=>json({choices:[{message:{content:JSON.stringify(context.answer?{feedback}:{question})}}]})
- let commitFailure=null
+ let commitFailure=null,historyFailure=false
  const set=(path,fields)=>{const doc={fields,updateTime:'stamp-'+(++stamp)};docs.set(path,doc);return doc}
  const habitPath=id=>owner+'/plannerItems/'+id
  const entry=(id='learn',frequency='daily',period=frequency==='daily'?day:monday())=>owner+'/plannerHabitChallenges/'+id+'/entries/'+frequency+'-'+period
@@ -67,6 +67,7 @@ function fixture(t){
   }
   assert.ok(relative.startsWith(owner+'/'),'No cross-owner access')
   if(relative.endsWith(':runQuery')){
+   if(historyFailure)return json({},503)
    const parent=relative.slice(0,-':runQuery'.length),q=body.structuredQuery
    const prefix=parent+'/'+q.from[0].collectionId+'/',filter=q.where?.fieldFilter
    const rows=[...docs.entries()].filter(([p,d])=>p.startsWith(prefix)&&!p.slice(prefix.length).includes('/')&&(!filter||d.fields[filter.field.fieldPath]?.stringValue<filter.value.stringValue))
@@ -87,7 +88,7 @@ function fixture(t){
   const req=new Request('https://holalita.vercel.app/api/ltc/habit-challenges',{method:'POST',headers:{origin,authorization:'Bearer '+uid,'content-type':'application/json',...headers},body:JSON.stringify({action:'open',habitId:'learn',title:'Aprender informática',day,mode:'quiz',frequency:'daily',gamify:true,consent:true,useHistory:true,...patch})})
   const r=await POST(req);return {status:r.status,body:await r.json().catch(()=>null)}
  }
- return {docs,calls,modelCalls,commits,request,entry,receipt,summary,set,seedHabit,reply:fn=>{providerReply=fn},failCommit:fn=>{commitFailure=fn},owner}
+ return {docs,calls,modelCalls,commits,request,entry,receipt,summary,set,seedHabit,failHistory:()=>{historyFailure=true},reply:fn=>{providerReply=fn},failCommit:fn=>{commitFailure=fn},owner}
 }
 
 test('actual handler: open, reopen, evaluate, replay and weekly completion award XP once',async t=>{
@@ -187,4 +188,18 @@ test('real writer returns the winning completion on a stale challenge conflict',
  assert.equal(result.status,200);assert.equal(result.body.challenge.feedback,'Devolución ganadora')
  assert.equal(result.body.challenge.award.xp,10);assert.equal(f.commits.length,1)
  assert.equal(number(f.docs.get(f.summary),'xp'),10)
+})
+
+test('optional history outage does not block generation or atomic XP',async t=>{
+ const f=fixture(t)
+ f.failHistory()
+ const opened=await f.request()
+ assert.equal(opened.status,200)
+ assert.equal(opened.body.challenge.question,question)
+ const completed=await f.request({action:'evaluate',answer})
+ assert.equal(completed.status,200)
+ assert.equal(completed.body.challenge.award.xp,10)
+ assert.equal(number(f.docs.get(f.summary),'xp'),10)
+ assert.equal(f.commits.length,1)
+ assert.ok(f.modelCalls.every(c=>c.context.history.length===0))
 })

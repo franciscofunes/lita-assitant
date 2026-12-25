@@ -101,10 +101,11 @@ export async function POST(req:NextRequest){
   let evidence:ReturnType<typeof knowledgeEvidence>=[]
   let durableReview:ReturnType<typeof persistentKnowledgeReview>=[]
   if(input.useHistory){
+   try{
    const educationalOpen=input.action==='open'&&context.mode==='quiz'&&!isSensitiveHabitTopic(context.title)
    const parent=url.slice(0,url.lastIndexOf('/entries/'))
    const response=await fetch(parent+':runQuery',{method:'POST',headers:{Authorization:authorization!,'Content-Type':'application/json'},cache:'no-store',signal:AbortSignal.timeout(4500),body:JSON.stringify({structuredQuery:{from:[{collectionId:'entries'}],where:{fieldFilter:{field:{fieldPath:'day'},op:'LESS_THAN',value:{stringValue:input.day}}},orderBy:[{field:{fieldPath:'day'},direction:'DESCENDING'}],limit:educationalOpen?48:24}})})
-   if(!response.ok)return error(response.status)
+   if(!response.ok)throw Error('optional history unavailable')
    const rows=await response.json() as {document?:FireDoc}[]
    const entries=rows.filter(row=>row.document).map(row=>decode(row.document!))
    history=retrieveHabitHistory(entries.slice(0,24),input)
@@ -118,6 +119,10 @@ export async function POST(req:NextRequest){
      const response=await fetch(parent+':runQuery',{method:'POST',headers:{Authorization:authorization!,'Content-Type':'application/json'},cache:'no-store',signal:AbortSignal.timeout(3500),body:JSON.stringify({structuredQuery:{from:[{collectionId:'entries'}],where:{fieldFilter:{field:{fieldPath:'knowledgeDay'},op:'LESS_THAN',value:{stringValue:input.day}}},orderBy:[{field:{fieldPath:'knowledgeDay'},direction:'DESCENDING'}],limit:128}})})
      if(response.ok){const rows=await response.json() as {document?:FireDoc}[];durableReview=persistentKnowledgeReview(rows.filter(row=>row.document).map(row=>decode(row.document!)),input,isSensitiveHabitTopic)}
     }catch{/* fallback to existing sampled review */}
+   }
+   }catch{
+    history=[];recentOutputs=[];learningProfile=undefined;evidence=[];durableReview=[]
+    console.warn('[habit-challenges] optional history unavailable')
    }
   }
   let generated='',rawEvaluation:unknown

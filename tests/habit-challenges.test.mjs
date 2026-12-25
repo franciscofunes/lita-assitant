@@ -278,3 +278,13 @@ test('habit completions use compatible Groq reasoning and gateway fallback setti
  assert.deepEqual(habitProviderOptions({id:'gateway',model:'x',fallbackModels:['y','z']}),{models:['y','z']})
  assert.deepEqual(habitProviderOptions({id:'openrouter',model:'x',fallbackModels:['y']}),{})
 })
+
+test('adaptive recommendation prioritizes due reinforcement but respects recent question cooldown and consent',()=>{
+ const input={day:'2026-12-25',period:'2026-12-25',frequency:'daily',mode:'quiz',useHistory:true};
+ const review=[{concept:'Redis',lastDay:'2026-12-01',status:'demonstrated_once',confirmedDays:1},{concept:'invalidación',lastDay:'2026-12-24',status:'reinforce',confirmedDays:0}];
+ const safe=()=>false;
+ assert.equal(selectLearningRecommendation(review,input,[],safe).focus,'invalidación');
+ assert.equal(selectLearningRecommendation(review,input,['¿Cómo funciona la invalidación?'],safe).focus,'Redis');
+ assert.equal(selectLearningRecommendation(review,{...input,useHistory:false},[],safe),null);
+ assert.equal(selectLearningRecommendation(review,input,[],s=>s==='invalidación').focus,'Redis');
+});

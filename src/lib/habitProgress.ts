@@ -1,5 +1,5 @@
 import {pushConfiguration,pushAccessToken} from './ltcPush'
-import {awardId,progressAfter,publicHabitReceipt, type Award} from './habitScoring'
+import {awardId,progressAfter,publicHabitAssessment, type Award} from './habitScoring'
 import type {Challenge} from './habitChallenges'
 type Value={stringValue?:string,integerValue?:string}
 type Doc={fields?:Record<string,Value>,updateTime?:string}
@@ -51,10 +51,10 @@ export async function habitProgressStore(uid:string){
   const summary=await get(summaryPath)
   const progress={xp:count(summary?.fields?.xp),completed:count(summary?.fields?.completed),weekly:count(summary?.fields?.weekly)}
   if(!includeHistory)return {progress}
-  const response=await call(owner+':runQuery',{method:'POST',body:JSON.stringify({structuredQuery:{from:[{collectionId:'plannerHabitAwards'}],orderBy:[{field:{fieldPath:'day'},direction:'DESCENDING'}],limit:20,select:{fields:['habitId','day','challengeKey','xp','base','bonus'].map(fieldPath=>({fieldPath}))}}})})
+  const response=await call(owner+':runQuery',{method:'POST',body:JSON.stringify({structuredQuery:{from:[{collectionId:'plannerHabitAwards'}],orderBy:[{field:{fieldPath:'day'},direction:'DESCENDING'}],limit:20,select:{fields:['habitId','day','challengeKey','xp','base','bonus','version','rubric'].map(fieldPath=>({fieldPath}))}}})})
   if(!response.ok){console.warn('[habit-progress] firestore history status',response.status);throw Error('PROGRESS_STORAGE')}
   const rows=await response.json() as {document?:Doc}[]
-  const awards=rows.flatMap(row=>{const entry=publicHabitReceipt(row.document?.fields);return entry?[entry]:[]})
+  const awards=rows.flatMap(row=>{const entry=publicHabitAssessment(row.document?.fields);return entry?[entry]:[]})
   if(!summary&&awards.length)throw Error('INVALID_PROGRESS')
   return {progress,awards}
  }

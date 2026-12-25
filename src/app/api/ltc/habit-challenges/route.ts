@@ -2,7 +2,7 @@ import type {NextRequest} from 'next/server'
 import {verifyLtcFirebaseToken} from '@/lib/statementAuth'
 import {isAllowedLtcAdviceOrigin} from '@/lib/ltcAdvice'
 import {getProviderAttemptOrder,resolveProviderAuthToken} from '@/lib/aiProviders'
-import {scoreChallenge,judgeInstruction,awardId,needsHabitAwardWriter,readHabitAwardFields,readHabitEvaluation,isSensitiveHabitTopic} from '@/lib/habitScoring'
+import {attachHabitEvidence,scoreChallenge,judgeInstruction,awardId,needsHabitAwardWriter,readHabitAwardFields,readHabitEvaluation,isSensitiveHabitTopic} from '@/lib/habitScoring'
 import {habitProgressStore} from '@/lib/habitProgress'
 import {parseChallengeRequest,modelText,type Challenge,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,noveltyReviewPrompt,parseNoveltyReview,knowledgeEvidence,knowledgeReviewPrompt,buildKnowledgeReview,selectSpacedReview,extractPersistentKnowledge,persistentKnowledgeReview,mergeKnowledgeReviews,selectLearningRecommendation,crossHabitConcepts,habitProviderOptions,runHabitProviderRecovery,habitGenerationPrompt,habitGenerationMessages} from '@/lib/habitChallenges'
 import {routeHabitProviders} from '@/lib/habitRouting'
@@ -62,7 +62,7 @@ export async function POST(req:NextRequest){
     if(receipt.status===404)return json(origin,200,{challenge:{...challenge,award:null}})
     if(receipt.ok){
      const saved=await receipt.json()
-     return json(origin,200,{challenge:{...challenge,award:readHabitAwardFields(saved.fields,challenge.frequency+'-'+challenge.period)},evaluation:readHabitEvaluation(saved.fields,challenge.frequency+'-'+challenge.period)})
+     return json(origin,200,{challenge:{...challenge,award:readHabitAwardFields(saved.fields,challenge.frequency+'-'+challenge.period)},evaluation:readHabitEvaluation(saved.fields,challenge.frequency+'-'+challenge.period,challenge.answer)})
     }
     console.warn('[habit-challenges] award read unavailable',receipt.status)
    }catch{console.warn('[habit-challenges] award read unavailable')}
@@ -239,9 +239,9 @@ export async function POST(req:NextRequest){
   const challenge:Challenge=existing?{...existing,answer:input.answer,feedback:generated}:{habitId:input.habitId,period:input.period,day:input.day,title:input.title,mode:localRecovery?'reflection':input.mode,frequency:input.frequency,question:generated,answer:'',feedback:''}
   if(progress&&existing&&doc&&input.action==='evaluate'){
    const memory=recordKnowledge?extractPersistentKnowledge(rawEvaluation,challenge,isSensitiveHabitTopic):null
-   const assessment=scoreChallenge(rawEvaluation,existing.mode,existing.title,existing.question+' '+input.answer)
+   const assessment=attachHabitEvidence(scoreChallenge(rawEvaluation,existing.mode,existing.title,existing.question+' '+input.answer),rawEvaluation,input.answer)
    const result=await progress.save(memory?{...challenge,...memory}:challenge,doc.updateTime,assessment)
-   if(result.saved)return json(origin,200,{challenge:{...challenge,award:result.award,newlyAwarded:result.newlyAwarded},evaluation:result.newlyAwarded?(assessment.rubric?{status:'graded',version:assessment.version,rubric:assessment.rubric}:{status:'ungraded',version:assessment.version}):{status:'unknown'}})
+   if(result.saved)return json(origin,200,{challenge:{...challenge,award:result.award,newlyAwarded:result.newlyAwarded},evaluation:result.newlyAwarded?(assessment.rubric?{status:'graded',version:assessment.version,rubric:assessment.rubric,...(assessment.evidence?{evidence:assessment.evidence}:{})}:{status:'ungraded',version:assessment.version}):{status:'unknown'}})
    const winner=await request('GET')
    if(winner.ok){const saved=decode(await winner.json());if(saved.feedback)return await respond(saved)}
    return json(origin,409,{error:'El desafío cambió. Volvé a abrirlo.'})

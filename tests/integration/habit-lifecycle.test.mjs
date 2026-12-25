@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {loadHabitHandler} from './habit-handler-loader.mjs'
-const {POST,OPTIONS}=await loadHabitHandler()
+const {POST,OPTIONS,habitProgressStore}=await loadHabitHandler()
 const origin='https://llevatuscuentas.vercel.app'
 const day=new Date().toISOString().slice(0,10)
 const monday=()=>{const d=new Date(day+'T12:00:00Z');d.setUTCDate(d.getUTCDate()-(d.getUTCDay()+6)%7);return d.toISOString().slice(0,10)}
@@ -15,7 +15,7 @@ const answer='Redis permite guardar resultados en memoria para evitar recalcular
 const feedback='Guardar resultados evita repetir el cálculo; considerá cuándo invalidar la caché.'
 const evaluation=JSON.stringify({feedback,eligible:true,rubric:{relevance:2,clarity:2,application:2},knowledgeObservation:{concept:'Redis',quote:answer,status:'demonstrated'}})
 let seq=0
-function fixture(t){
+function fixture(t,{objectivePersistence=false}={}){
  const uid='synthetic-'+(++seq),owner='users/'+uid
  const docs=new Map(),calls=[],modelCalls=[],commits=[]
  let stamp=0,providerReply=({context})=>json({choices:[{message:{content:JSON.stringify(context.answer?{feedback}:{question})}}]})
@@ -31,10 +31,11 @@ function fixture(t){
   if(completed)set(p,{habitIds:{arrayValue:{values:[...values,{stringValue:id}]}}})
  }
  seedHabit()
- const originalFetch=globalThis.fetch,oldProject=process.env.FIREBASE_PROJECT_ID,oldMode=process.env.HABIT_ROUTING_MODE
+ const originalFetch=globalThis.fetch,oldProject=process.env.FIREBASE_PROJECT_ID,oldMode=process.env.HABIT_ROUTING_MODE,oldObjective=process.env.HABIT_OBJECTIVE_PERSISTENCE
  process.env.FIREBASE_PROJECT_ID='synthetic-project'
  process.env.HABIT_ROUTING_MODE='off'
- t.after(()=>{globalThis.fetch=originalFetch;if(oldProject===undefined)delete process.env.FIREBASE_PROJECT_ID;else process.env.FIREBASE_PROJECT_ID=oldProject;if(oldMode===undefined)delete process.env.HABIT_ROUTING_MODE;else process.env.HABIT_ROUTING_MODE=oldMode})
+ process.env.HABIT_OBJECTIVE_PERSISTENCE=String(objectivePersistence)
+ t.after(()=>{globalThis.fetch=originalFetch;if(oldProject===undefined)delete process.env.FIREBASE_PROJECT_ID;else process.env.FIREBASE_PROJECT_ID=oldProject;if(oldMode===undefined)delete process.env.HABIT_ROUTING_MODE;else process.env.HABIT_ROUTING_MODE=oldMode;if(oldObjective===undefined)delete process.env.HABIT_OBJECTIVE_PERSISTENCE;else process.env.HABIT_OBJECTIVE_PERSISTENCE=oldObjective})
  const fail=()=>json({error:{status:'FAILED_PRECONDITION'}},400)
  const check=(current,pre)=>pre?.exists===false?!current:pre?.updateTime!==undefined?current?.updateTime===pre.updateTime:true
  globalThis.fetch=async(input,opts={})=>{
@@ -65,7 +66,8 @@ function fixture(t){
    for(const write of body.writes)set(write.update.name.slice(root.length),write.update.fields)
    return json({})
   }
-  assert.ok(relative.startsWith(owner+'/'),'No cross-owner access')
+  assert.ok(relative.startsWith(owner+'/')||relative===owner+':runQuery','No cross-owner access')
+  if(relative===owner+':runQuery')assert.equal(auth,'Bearer synthetic-server-token')
   if(relative.endsWith(':runQuery')){
    if(historyFailure)return json({},503)
    const parent=relative.slice(0,-':runQuery'.length),q=body.structuredQuery
@@ -73,7 +75,7 @@ function fixture(t){
    const rows=[...docs.entries()].filter(([p,d])=>p.startsWith(prefix)&&!p.slice(prefix.length).includes('/')&&(!filter||d.fields[filter.field.fieldPath]?.stringValue<filter.value.stringValue))
    const field=q.orderBy[0].field.fieldPath
    rows.sort((a,b)=>(b[1].fields[field]?.stringValue||'').localeCompare(a[1].fields[field]?.stringValue||''))
-   return json(rows.slice(0,q.limit).map(([,document])=>({document})))
+   return json(rows.slice(0,q.limit).map(([,document])=>({document:q.select?{...document,fields:Object.fromEntries(q.select.fields.filter(({fieldPath})=>Object.hasOwn(document.fields,fieldPath)).map(({fieldPath})=>[fieldPath,document.fields[fieldPath]]))}:document})))
   }
   if(method==='GET')return docs.has(relative)?json(docs.get(relative)):json({},404)
   if(method==='PATCH'){
@@ -88,7 +90,7 @@ function fixture(t){
   const req=new Request('https://holalita.vercel.app/api/ltc/habit-challenges',{method:'POST',headers:{origin,authorization:'Bearer '+uid,'content-type':'application/json',...headers},body:JSON.stringify({action:'open',habitId:'learn',title:'Aprender informática',day,mode:'quiz',frequency:'daily',gamify:true,consent:true,useHistory:true,...patch})})
   const r=await POST(req);return {status:r.status,body:await r.json().catch(()=>null)}
  }
- return {docs,calls,modelCalls,commits,request,entry,receipt,summary,set,seedHabit,failHistory:()=>{historyFailure=true},reply:fn=>{providerReply=fn},failCommit:fn=>{commitFailure=fn},owner}
+ return {docs,calls,modelCalls,commits,request,entry,receipt,summary,set,seedHabit,readProgress:async()=> (await habitProgressStore(uid)).readProgress(true),failHistory:()=>{historyFailure=true},reply:fn=>{providerReply=fn},failCommit:fn=>{commitFailure=fn},owner}
 }
 
 test('actual handler: open, reopen, evaluate, replay and weekly completion award XP once',async t=>{
@@ -205,12 +207,14 @@ test('optional history outage does not block generation or atomic XP',async t=>{
 })
 
 test('local fallback stays reflection after reopen and cannot earn knowledge bonus',async t=>{
- const f=fixture(t)
+ const f=fixture(t,{objectivePersistence:true})
  f.reply(()=>json({},429))
  const opened=await f.request()
  assert.equal(opened.status,200)
  assert.equal(opened.body.challenge.mode,'reflection')
  assert.equal(f.docs.get(f.entry()).fields.mode.stringValue,'reflection')
+ assert.equal(opened.body.challenge.learningObjective,undefined)
+ assert.equal(f.docs.get(f.entry()).fields.learningObjective,undefined)
  assert.equal((await f.request()).body.challenge.mode,'reflection')
  f.reply(()=>json({choices:[{message:{content:evaluation}}]}))
  const completed=await f.request({action:'evaluate',answer,mode:'quiz'})
@@ -221,4 +225,126 @@ test('local fallback stays reflection after reopen and cannot earn knowledge bon
  assert.equal(f.docs.get(f.entry()).fields.knowledgeObservation,undefined)
  assert.equal((await f.request({action:'evaluate',answer})).status,200)
  assert.equal(f.commits.length,1)
+})
+
+test('accepted learning objective, rubric and literal evidence survive submit, reopen and replay; history omits excerpts',async t=>{
+ const f=fixture(t,{objectivePersistence:true})
+ const rubric={relevance:2,clarity:1,application:2}
+ const evidence={relevance:'guardar resultados',clarity:'cita inventada',application:'evitar recalcular'}
+ const raw=JSON.stringify({feedback,eligible:true,rubric,evidence,knowledgeObservation:{concept:'Redis',quote:answer,status:'demonstrated'}})
+ f.reply(({context})=>json({choices:[{message:{content:context.answer?raw:JSON.stringify({question,learningObjective:'reinforce'})}}]}))
+ const opened=await f.request()
+ assert.equal(opened.status,200)
+ assert.equal(f.modelCalls[0].context.learningRecommendation.strategy,'explore')
+ assert.equal(opened.body.challenge.learningObjective,'explore','persist accepted strategy, not model-supplied objective')
+ assert.deepEqual(f.docs.get(f.entry()).fields.learningObjective,{stringValue:'explore'})
+ assert.equal(f.docs.has(f.receipt('learn')),false)
+ assert.equal(f.docs.has(f.summary),false)
+ const completed=await f.request({action:'evaluate',answer})
+ assert.equal(completed.status,200)
+ const expected={status:'graded',version:1,rubric,evidence:{relevance:'guardar resultados',application:'evitar recalcular'}}
+ const award={xp:18,base:10,bonus:8}
+ assert.deepEqual(completed.body.evaluation,expected)
+ assert.deepEqual(completed.body.challenge.award,award)
+ assert.equal(completed.body.challenge.newlyAwarded,true)
+ const saved=f.docs.get(f.entry()),receipt=f.docs.get(f.receipt('learn')),summary=f.docs.get(f.summary)
+ assert.equal(saved.fields.learningObjective.stringValue,'explore')
+ assert.equal(saved.fields.knowledgeDay.stringValue,day)
+ assert.deepEqual(JSON.parse(saved.fields.knowledgeObservation.stringValue),{concept:'Redis',quote:answer,status:'demonstrated'})
+ assert.deepEqual(JSON.parse(receipt.fields.rubric.stringValue),rubric)
+ assert.deepEqual(JSON.parse(receipt.fields.evidence.stringValue),expected.evidence)
+ assert.equal(number(summary,'xp'),18)
+ const modelCount=f.modelCalls.length
+ for(const request of [{action:'open'},{action:'evaluate',answer:'Respuesta distinta'}]){
+  const replay=await f.request(request)
+  assert.equal(replay.status,200)
+  assert.equal(replay.body.challenge.answer,answer)
+  assert.equal(replay.body.challenge.feedback,feedback)
+  assert.equal(replay.body.challenge.learningObjective,'explore')
+  assert.notEqual(replay.body.challenge.newlyAwarded,true)
+  assert.deepEqual(replay.body.challenge.award,award)
+  assert.deepEqual(replay.body.evaluation,expected)
+ }
+ assert.equal(f.modelCalls.length,modelCount)
+ assert.equal(f.commits.length,1)
+ assert.deepEqual(f.docs.get(f.entry()),saved)
+ assert.deepEqual(f.docs.get(f.receipt('learn')),receipt)
+ assert.deepEqual(f.docs.get(f.summary),summary)
+ assert.deepEqual(await f.readProgress(),{progress:{xp:18,completed:1,weekly:0},awards:[{habitId:'learn',day,frequency:'daily',...award,evaluation:{status:'graded',version:1,rubric}}]})
+})
+
+test('invalid rubric with usable feedback grants only participation, persists ungraded and replays without extra XP',async t=>{
+ const f=fixture(t)
+ const invalid=JSON.stringify({feedback,eligible:true,rubric:{relevance:200,clarity:2,application:2},evidence:{relevance:answer}})
+ f.reply(({context})=>json({choices:[{message:{content:context.answer?invalid:JSON.stringify({question})}}]}))
+ const opened=await f.request()
+ assert.equal(opened.status,200)
+ assert.equal(opened.body.challenge.learningObjective,undefined,'flag defaults off in fixture')
+ const completed=await f.request({action:'evaluate',answer})
+ assert.equal(completed.status,200)
+ assert.equal(completed.body.challenge.feedback,feedback)
+ assert.deepEqual(completed.body.challenge.award,{xp:10,base:10,bonus:0})
+ assert.deepEqual(completed.body.evaluation,{status:'ungraded',version:1})
+ assert.equal(f.docs.get(f.receipt('learn')).fields.rubric.stringValue,'null')
+ assert.equal(f.docs.get(f.receipt('learn')).fields.evidence,undefined)
+ assert.equal(f.docs.get(f.entry()).fields.knowledgeObservation,undefined)
+ const modelCount=f.modelCalls.length
+ const reopened=await f.request()
+ assert.equal(reopened.status,200)
+ assert.deepEqual(reopened.body.evaluation,completed.body.evaluation)
+ assert.deepEqual(reopened.body.challenge.award,completed.body.challenge.award)
+ assert.notEqual(reopened.body.challenge.newlyAwarded,true)
+ assert.equal(f.modelCalls.length,modelCount)
+ assert.equal(f.commits.length,1)
+ assert.equal(number(f.docs.get(f.summary),'xp'),10)
+})
+
+test('overlapping submissions are rejected while the winner is pending, then replay returns its only receipt', {timeout:10000},async t=>{
+ const f=fixture(t)
+ assert.equal((await f.request()).status,200)
+ let entered,release
+ const started=new Promise(resolve=>{entered=resolve})
+ const gate=new Promise(resolve=>{release=resolve})
+ f.reply(async()=>{entered();await gate;return json({choices:[{message:{content:evaluation}}]})})
+ const first=f.request({action:'evaluate',answer})
+ try{
+  await Promise.race([started,first.then(()=>{throw Error('Evaluation completed before provider barrier')})])
+  const duplicate=await f.request({action:'evaluate',answer:'Otra respuesta'})
+  assert.equal(duplicate.status,409)
+  assert.equal(f.commits.length,0)
+  assert.equal(f.docs.has(f.summary),false)
+ }finally{release();await first}
+ const winner=await first
+ assert.equal(winner.status,200)
+ assert.equal(winner.body.challenge.newlyAwarded,true)
+ const count=f.modelCalls.length
+ const replay=await f.request({action:'evaluate',answer:'Otra respuesta'})
+ assert.equal(replay.status,200)
+ assert.equal(replay.body.challenge.answer,answer)
+ assert.notEqual(replay.body.challenge.newlyAwarded,true)
+ assert.deepEqual(replay.body.challenge.award,winner.body.challenge.award)
+ assert.equal(f.modelCalls.length,count)
+ assert.equal(f.commits.length,1)
+ assert.equal(number(f.docs.get(f.summary),'xp'),20)
+ assert.equal(number(f.docs.get(f.summary),'completed'),1)
+})
+
+test('failed atomic commit leaves no completion or XP; explicit retry grants exactly one receipt',async t=>{
+ const f=fixture(t)
+ f.reply(({context})=>json({choices:[{message:{content:context.answer?evaluation:JSON.stringify({question})}}]}))
+ assert.equal((await f.request()).status,200)
+ const original=f.docs.get(f.entry())
+ f.failCommit(()=>json({error:{status:'UNAVAILABLE'}},503))
+ const failed=await f.request({action:'evaluate',answer})
+ assert.equal(failed.status,503)
+ assert.deepEqual(f.docs.get(f.entry()),original)
+ assert.equal(f.docs.has(f.receipt('learn')),false)
+ assert.equal(f.docs.has(f.summary),false)
+ const retry=await f.request({action:'evaluate',answer})
+ assert.equal(retry.status,200)
+ assert.equal(retry.body.challenge.newlyAwarded,true)
+ assert.equal(f.commits.length,2)
+ assert.equal(number(f.docs.get(f.receipt('learn')),'xp'),20)
+ assert.equal(number(f.docs.get(f.summary),'xp'),20)
+ assert.equal(number(f.docs.get(f.summary),'completed'),1)
 })

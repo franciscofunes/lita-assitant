@@ -34,7 +34,7 @@ export async function habitProgressStore(uid:string){
    if(!existing){
     const previous={xp:count(summary?.fields?.xp),completed:count(summary?.fields?.completed),weekly:count(summary?.fields?.weekly)}
     const next=progressAfter(previous,award,c.frequency)
-    writes.push({update:{name:root+awardPath,fields:{habitId:string(c.habitId),day:string(c.day),challengeKey:string(challengeKey(c)),xp:integer(award.xp),base:integer(award.base),bonus:integer(award.bonus),version:integer(award.version),rubric:string(JSON.stringify(award.rubric))}},currentDocument:{exists:false}})
+    writes.push({update:{name:root+awardPath,fields:{habitId:string(c.habitId),day:string(c.day),challengeKey:string(challengeKey(c)),xp:integer(award.xp),base:integer(award.base),bonus:integer(award.bonus),version:integer(award.version),rubric:string(JSON.stringify(award.rubric)),...(award.evidence?{evidence:string(JSON.stringify(award.evidence))}:{})}},currentDocument:{exists:false}})
     writes.push({update:{name:root+summaryPath,fields:{xp:integer(next.xp),completed:integer(next.completed),weekly:integer(next.weekly)}},currentDocument:summary?{updateTime:summary.updateTime}:{exists:false}})
    }
    const response=await call(':commit',{method:'POST',body:JSON.stringify({writes})})

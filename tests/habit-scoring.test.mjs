@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {scoreChallenge,awardId,progressAfter,needsHabitAwardWriter,readHabitAwardFields,readHabitEvaluation,publicHabitReceipt} from '../src/lib/habitScoring.ts'
+import {validatedHabitEvidence,scoreChallenge,awardId,progressAfter,needsHabitAwardWriter,readHabitAwardFields,readHabitEvaluation,publicHabitReceipt} from '../src/lib/habitScoring.ts'
 const raw=(rubric,eligible=true)=>JSON.stringify({feedback:'Bien',eligible,rubric})
 test('base award for participation, bounded quiz bonus',()=>{
  assert.deepEqual(scoreChallenge(raw({relevance:2,clarity:2,application:2}),'quiz','Redis','Explicá una clave'),{xp:20,base:10,bonus:10,rubric:{relevance:2,clarity:2,application:2},version:1})
@@ -45,4 +45,11 @@ test('evaluation distinguishes zero scores from ungraded and legacy receipts',()
  assert.deepEqual(readHabitEvaluation(fields,key),{status:'unknown'})
  assert.deepEqual(readHabitEvaluation({...fields,rubric:{stringValue:'{"relevance":2,"clarity":2,"application":2}'}},key),{status:'unknown'})
  assert.deepEqual(readHabitEvaluation({...fields,rubric:{stringValue:'null'}},'weekly-2026-12-07'),{status:'unknown'})
+})
+
+test('evidence only contains bounded literal answer excerpts for demonstrated criteria',()=>{
+ const rubric={relevance:2,clarity:1,application:0}
+ assert.deepEqual(validatedHabitEvidence({relevance:'Redis almacena claves',clarity:'inventado',application:'Redis'},'Redis almacena claves',rubric),{relevance:'Redis almacena claves'})
+ assert.deepEqual(validatedHabitEvidence({relevance:'x'.repeat(161)},'x'.repeat(161),rubric),{})
+ assert.deepEqual(validatedHabitEvidence({relevance:'Redis'},'Redis',null),{})
 })

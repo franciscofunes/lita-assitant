@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {persistedLearningObjective,parseChallengeRequest,challengePeriod,modelText,systemPrompt,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,learningProfileInstruction,noveltyReviewPrompt,parseNoveltyReview,knowledgeEvidence,buildKnowledgeReview,knowledgeReviewPrompt,knowledgeReviewInstruction,selectSpacedReview,spacedReviewInstruction,extractPersistentKnowledge,persistentKnowledgeReview,mergeKnowledgeReviews,persistentKnowledgeInstruction,selectLearningRecommendation,learningRecommendationInstruction,nextLearningStepInstruction,crossHabitConcepts,crossHabitInstruction,habitProviderOptions,runHabitProviderRecovery} from '../src/lib/habitChallenges.ts'
@@ -293,3 +294,15 @@ test('objective persistence is opt-in and excludes fallback, non-quiz and invali
  assert.equal(persistedLearningObjective(true,'quiz',true,false,'reinforce'),'reinforce');
  for(const args of [[false,'quiz',true,false,'reinforce'],[true,'reflection',true,false,'reinforce'],[true,'quiz',false,false,'reinforce'],[true,'quiz',true,true,'reinforce'],[true,'quiz',true,false,'unknown']])assert.equal(persistedLearningObjective(...args),undefined);
 });
+
+const parityCases=JSON.parse(readFileSync(new URL('./fixtures/habitReviewParity.json',import.meta.url),'utf8'))
+for(const scenario of parityCases)test('shared scheduling policy: '+scenario.name,()=>{
+ const input=parseChallengeRequest({...base,day:scenario.today,frequency:'daily',mode:'quiz',useHistory:true})
+ const rows=scenario.observations.map(([concept,day,status])=>{
+  const answer=concept+' permite guardar claves en memoria'
+  return makeEntry(day,{mode:'quiz',frequency:'daily',period:day,answer,feedback:'Devolución válida',knowledgeDay:day,knowledgeObservation:JSON.stringify({concept,quote:answer,status})})
+ })
+ const review=persistentKnowledgeReview(rows,input,()=>false)
+ const rec=selectLearningRecommendation(review,input,[],()=>false)
+ assert.equal(rec&&['reinforce','retrieval'].includes(rec.strategy)?rec.focus:null,scenario.expected)
+})

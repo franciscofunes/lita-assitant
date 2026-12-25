@@ -41,3 +41,19 @@ export function publicHabitReceipt(fields:unknown){
  const award=readHabitAwardFields(fields,key)
  return award?{habitId,day,frequency:key.startsWith('weekly-')?'weekly':'daily',...award}:null
 }
+
+// A zero rubric is a real assessment; absent or invalid evidence is not.
+export function readHabitEvaluation(fields:unknown,challengeKey:string){
+ const award=readHabitAwardFields(fields,challengeKey)
+ if(!award)return {status:'unknown' as const}
+ const f=fields as Record<string,{stringValue?:string,integerValue?:string}>
+ if(f.version?.integerValue!=='1'||typeof f.rubric?.stringValue!=='string')return {status:'unknown' as const}
+ try{
+  const rubric=JSON.parse(f.rubric.stringValue)
+  if(rubric===null)return award.bonus===0?{status:'ungraded' as const,version:1}:{status:'unknown' as const}
+  if(!rubric||!['relevance','clarity','application'].every(k=>Number.isInteger(rubric[k])&&rubric[k]>=0&&rubric[k]<=2))return {status:'unknown' as const}
+  const {relevance,clarity,application}=rubric
+  if(Math.floor((relevance*4+clarity*3+application*3)/2)!==award.bonus)return {status:'unknown' as const}
+  return {status:'graded' as const,version:1,rubric:{relevance,clarity,application}}
+ }catch{return {status:'unknown' as const}}
+}

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {parseChallengeRequest,challengePeriod,modelText,systemPrompt,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,learningProfileInstruction,noveltyReviewPrompt,parseNoveltyReview,knowledgeEvidence,buildKnowledgeReview,knowledgeReviewPrompt,knowledgeReviewInstruction,selectSpacedReview,spacedReviewInstruction,extractPersistentKnowledge,persistentKnowledgeReview,mergeKnowledgeReviews,persistentKnowledgeInstruction,selectLearningRecommendation,learningRecommendationInstruction,nextLearningStepInstruction,crossHabitConcepts,crossHabitInstruction,habitProviderOptions,runHabitProviderRecovery} from '../src/lib/habitChallenges.ts'
+import {persistedLearningObjective,parseChallengeRequest,challengePeriod,modelText,systemPrompt,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,learningProfileInstruction,noveltyReviewPrompt,parseNoveltyReview,knowledgeEvidence,buildKnowledgeReview,knowledgeReviewPrompt,knowledgeReviewInstruction,selectSpacedReview,spacedReviewInstruction,extractPersistentKnowledge,persistentKnowledgeReview,mergeKnowledgeReviews,persistentKnowledgeInstruction,selectLearningRecommendation,learningRecommendationInstruction,nextLearningStepInstruction,crossHabitConcepts,crossHabitInstruction,habitProviderOptions,runHabitProviderRecovery} from '../src/lib/habitChallenges.ts'
 const base={action:'open',consent:true,habitId:'habit1',day:'2026-12-06',frequency:'weekly',mode:'auto',title:'Aprender algo nuevo'}
 test('weekly period is stable and crosses month boundaries',()=>{assert.equal(challengePeriod('2026-12-06','weekly'),'2026-11-30');assert.equal(parseChallengeRequest(base).period,'2026-11-30');assert.equal(challengePeriod('2026-12-07','weekly'),'2026-12-07')})
 test('rejects missing consent, invalid ID/date/mode and oversized answers',()=>{for(const patch of [{consent:false},{habitId:'../x'},{day:'2026-02-30'},{mode:'unknown'},{action:'evaluate',answer:'x'.repeat(2001)}])assert.throws(()=>parseChallengeRequest({...base,...patch}));assert.equal(parseChallengeRequest({...base,action:'evaluate',answer:' mi respuesta '}).answer,'mi respuesta')})
@@ -287,4 +287,9 @@ test('adaptive recommendation prioritizes due reinforcement but respects recent 
  assert.equal(selectLearningRecommendation(review,input,['¿Cómo funciona la invalidación?'],safe).focus,'Redis');
  assert.equal(selectLearningRecommendation(review,{...input,useHistory:false},[],safe),null);
  assert.equal(selectLearningRecommendation(review,input,[],s=>s==='invalidación').focus,'Redis');
+});
+
+test('objective persistence is opt-in and excludes fallback, non-quiz and invalid values',()=>{
+ assert.equal(persistedLearningObjective(true,'quiz',true,false,'reinforce'),'reinforce');
+ for(const args of [[false,'quiz',true,false,'reinforce'],[true,'reflection',true,false,'reinforce'],[true,'quiz',false,false,'reinforce'],[true,'quiz',true,true,'reinforce'],[true,'quiz',true,false,'unknown']])assert.equal(persistedLearningObjective(...args),undefined);
 });

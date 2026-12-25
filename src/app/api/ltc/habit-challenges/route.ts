@@ -4,7 +4,7 @@ import {isAllowedLtcAdviceOrigin} from '@/lib/ltcAdvice'
 import {getProviderAttemptOrder,resolveProviderAuthToken} from '@/lib/aiProviders'
 import {attachHabitEvidence,scoreChallenge,judgeInstruction,awardId,needsHabitAwardWriter,readHabitAwardFields,readHabitEvaluation,isSensitiveHabitTopic} from '@/lib/habitScoring'
 import {habitProgressStore} from '@/lib/habitProgress'
-import {parseChallengeRequest,modelText,type Challenge,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,noveltyReviewPrompt,parseNoveltyReview,knowledgeEvidence,knowledgeReviewPrompt,buildKnowledgeReview,selectSpacedReview,extractPersistentKnowledge,persistentKnowledgeReview,mergeKnowledgeReviews,selectLearningRecommendation,crossHabitConcepts,habitProviderOptions,runHabitProviderRecovery,habitGenerationPrompt,habitGenerationMessages} from '@/lib/habitChallenges'
+import {persistedLearningObjective,type LearningObjective,parseChallengeRequest,modelText,type Challenge,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,noveltyReviewPrompt,parseNoveltyReview,knowledgeEvidence,knowledgeReviewPrompt,buildKnowledgeReview,selectSpacedReview,extractPersistentKnowledge,persistentKnowledgeReview,mergeKnowledgeReviews,selectLearningRecommendation,crossHabitConcepts,habitProviderOptions,runHabitProviderRecovery,habitGenerationPrompt,habitGenerationMessages} from '@/lib/habitChallenges'
 import {routeHabitProviders} from '@/lib/habitRouting'
 import {createHabitTelemetry} from '@/lib/habitTelemetry'
 export const runtime='nodejs'
@@ -126,6 +126,7 @@ export async function POST(req:NextRequest){
    }
   }
   let generated='',rawEvaluation:unknown
+  let acceptedObjective:LearningObjective|undefined
   let repeated=false
   const outputKey=input.action==='open'?'question':'feedback'
   // Prior model feedback is not evidence of the user's learning. Include it only
@@ -209,7 +210,7 @@ export async function POST(req:NextRequest){
         }
        }catch{/* optional reviewer failed; lexical guard remains active */}
       }
-      telemetry.decision(provider,'accepted');generated=candidate;rawEvaluation=raw;break
+      telemetry.decision(provider,'accepted');generated=candidate;rawEvaluation=raw;acceptedObjective=learningRecommendation?.strategy;break
      }catch(e){logFailure(e instanceof Error&&['TimeoutError','AbortError'].includes(e.name)?'timeout':'invalid_or_network_output')}
      // On a failed draft, try the next configured provider before consuming
      // the remaining budget on the same provider (unless it is the only one).
@@ -236,7 +237,8 @@ export async function POST(req:NextRequest){
    rawEvaluation=undefined
    console.warn('[habit-challenges] local recovery',{action:input.action,reason:repeated?'novelty':'provider_unavailable'})
   }
-  const challenge:Challenge=existing?{...existing,answer:input.answer,feedback:generated}:{habitId:input.habitId,period:input.period,day:input.day,title:input.title,mode:localRecovery?'reflection':input.mode,frequency:input.frequency,question:generated,answer:'',feedback:''}
+  const learningObjective=persistedLearningObjective(process.env.HABIT_OBJECTIVE_PERSISTENCE==='true',input.mode,input.useHistory,localRecovery,acceptedObjective)
+  const challenge:Challenge=existing?{...existing,answer:input.answer,feedback:generated}:{habitId:input.habitId,period:input.period,day:input.day,title:input.title,mode:localRecovery?'reflection':input.mode,frequency:input.frequency,question:generated,answer:'',feedback:'',...(learningObjective?{learningObjective}:{})}
   if(progress&&existing&&doc&&input.action==='evaluate'){
    const memory=recordKnowledge?extractPersistentKnowledge(rawEvaluation,challenge,isSensitiveHabitTopic):null
    const assessment=attachHabitEvidence(scoreChallenge(rawEvaluation,existing.mode,existing.title,existing.question+' '+input.answer),rawEvaluation,input.answer)

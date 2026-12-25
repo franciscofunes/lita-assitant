@@ -1,6 +1,6 @@
 export const modes=['auto','quiz','reflection','action'] as const
 export type Mode=typeof modes[number]
-export type Challenge={habitId:string,period:string,day:string,title:string,mode:Mode,frequency:'daily'|'weekly',question:string,answer:string,feedback:string,knowledgeDay?:string,knowledgeObservation?:string}
+export type Challenge={habitId:string,period:string,day:string,title:string,mode:Mode,frequency:'daily'|'weekly',question:string,answer:string,feedback:string,knowledgeDay?:string,knowledgeObservation?:string,learningObjective?:LearningObjective}
 const bounded=(value:unknown,max:number)=>{if(typeof value!=='string'||!value.trim()||value.length>max)throw Error('INVALID_INPUT');return value.trim()}
 export function validDay(day:unknown):day is string{
  if(typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day))return false
@@ -338,4 +338,10 @@ export function habitGenerationPrompt(action:'open'|'evaluate',options:{profile?
 export function habitGenerationMessages(prompt:string,context:object,options:{knowledgeReview?:KnowledgeReviewItem[],spacedReview?:ReturnType<typeof selectSpacedReview>,learningRecommendation?:LearningRecommendation|null,connectedConcepts?:string[],attempt?:number,rejectedOutput?:string}={}){
  const {knowledgeReview=[],spacedReview,learningRecommendation,connectedConcepts=[],attempt,rejectedOutput}=options
  return [{role:'system' as const,content:prompt+(knowledgeReview.length?' '+knowledgeReviewInstruction:'')+(spacedReview?' '+spacedReviewInstruction:'')+(learningRecommendation?' '+learningRecommendationInstruction:'')+(connectedConcepts.length?' '+crossHabitInstruction:'')+(attempt?' Intento de corrección: devolvé JSON válido, cambiá el enfoque de fondo, no parafrasees los ejemplos rechazados y fundamentá la respuesta en la información actual.':'')},{role:'user' as const,content:JSON.stringify({...context,...(knowledgeReview.length?{knowledgeReview}:{}),...(spacedReview?{spacedReview}:{}),...(learningRecommendation?{learningRecommendation}:{}),...(connectedConcepts.length?{crossHabitConcepts:connectedConcepts}:{}),...(rejectedOutput?{rejectedOutput}:{})})}]
+}
+
+export type LearningObjective='reinforce'|'retrieval'|'transfer'|'explore'
+export function persistedLearningObjective(enabled:boolean,mode:Mode,useHistory:boolean,localRecovery:boolean,strategy:unknown):LearningObjective|undefined{
+ if(!enabled||mode!=='quiz'||!useHistory||localRecovery)return undefined
+ return strategy==='reinforce'||strategy==='retrieval'||strategy==='transfer'||strategy==='explore'?strategy:undefined
 }

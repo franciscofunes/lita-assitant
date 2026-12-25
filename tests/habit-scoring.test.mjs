@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {scoreChallenge,awardId,progressAfter,needsHabitAwardWriter,readHabitAwardFields,publicHabitReceipt} from '../src/lib/habitScoring.ts'
+import {scoreChallenge,awardId,progressAfter,needsHabitAwardWriter,readHabitAwardFields,readHabitEvaluation,publicHabitReceipt} from '../src/lib/habitScoring.ts'
 const raw=(rubric,eligible=true)=>JSON.stringify({feedback:'Bien',eligible,rubric})
 test('base award for participation, bounded quiz bonus',()=>{
  assert.deepEqual(scoreChallenge(raw({relevance:2,clarity:2,application:2}),'quiz','Redis','Explicá una clave'),{xp:20,base:10,bonus:10,rubric:{relevance:2,clarity:2,application:2},version:1})
@@ -35,4 +35,14 @@ test('public award history contains only validated receipt metadata',()=>{
  assert.deepEqual(publicHabitReceipt(fields),{habitId:'learn',day:'2026-12-09',frequency:'daily',xp:15,base:10,bonus:5})
  assert.equal(publicHabitReceipt({...fields,habitId:{stringValue:'../other'} }),null)
  assert.equal(publicHabitReceipt({...fields,xp:{integerValue:'999'} }),null)
+})
+
+test('evaluation distinguishes zero scores from ungraded and legacy receipts',()=>{
+ const key='daily-2026-12-09',fields={challengeKey:{stringValue:key},xp:{integerValue:'10'},base:{integerValue:'10'},bonus:{integerValue:'0'},version:{integerValue:'1'}}
+ const zero={relevance:0,clarity:0,application:0}
+ assert.deepEqual(readHabitEvaluation({...fields,rubric:{stringValue:JSON.stringify(zero)}},key),{status:'graded',version:1,rubric:zero})
+ assert.deepEqual(readHabitEvaluation({...fields,rubric:{stringValue:'null'}},key),{status:'ungraded',version:1})
+ assert.deepEqual(readHabitEvaluation(fields,key),{status:'unknown'})
+ assert.deepEqual(readHabitEvaluation({...fields,rubric:{stringValue:'{"relevance":2,"clarity":2,"application":2}'}},key),{status:'unknown'})
+ assert.deepEqual(readHabitEvaluation({...fields,rubric:{stringValue:'null'}},'weekly-2026-12-07'),{status:'unknown'})
 })

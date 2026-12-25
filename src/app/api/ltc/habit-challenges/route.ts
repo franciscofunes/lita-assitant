@@ -213,7 +213,23 @@ export async function POST(req:NextRequest){
    }catch{telemetry.providerFailure(provider,'exception');logFailure('provider_exception')}
    return !!generated
   })
-  if(!generated)return json(origin,503,{error:repeated?'Lita no encontró una devolución o pregunta suficientemente distinta. Reintentá; tu hábito sigue completado.':'Lita no está disponible. Tu hábito sigue completado.'})
+  // Novelty and provider availability are quality signals, not prerequisites
+  // for participation. Local recovery never claims to assess correctness.
+  if(!generated){
+   const questions=[
+    '¿Qué aprendiste hoy al completar este hábito y cómo lo aplicarías la próxima vez?',
+    '¿Qué decisión concreta tomaste hoy durante este hábito y qué cambiarías mañana?',
+    '¿Qué ejemplo de tu experiencia de hoy explica mejor lo que practicaste?',
+    '¿Qué obstáculo encontraste hoy y qué alternativa podrías probar la próxima vez?'
+   ]
+   const offset=Math.floor(Date.parse(input.period+'T00:00:00Z')/86400000)%questions.length
+   const ordered=questions.map((_,i)=>questions[(offset+i+questions.length)%questions.length])
+   generated=input.action==='open'
+    ?ordered.find(q=>!isRepeatedChallengeOutput(q,recentOutputs))||ordered[0]
+    :'Tu respuesta quedó registrada. La evaluación de IA no está disponible en este momento; recibís los puntos base por participar si corresponde, sin una calificación de conocimientos.'
+   rawEvaluation=undefined
+   console.warn('[habit-challenges] local recovery',{action:input.action,reason:repeated?'novelty':'provider_unavailable'})
+  }
   const challenge:Challenge=existing?{...existing,answer:input.answer,feedback:generated}:{habitId:input.habitId,period:input.period,day:input.day,title:input.title,mode:input.mode,frequency:input.frequency,question:generated,answer:'',feedback:''}
   if(progress&&existing&&doc&&input.action==='evaluate'){
    const memory=recordKnowledge?extractPersistentKnowledge(rawEvaluation,challenge,isSensitiveHabitTopic):null

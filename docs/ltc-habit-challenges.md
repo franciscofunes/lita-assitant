@@ -60,3 +60,8 @@ Run `node --test tests/integration/habit-lifecycle.test.mjs` (Node 24). Test-onl
 
 ### Release acceptance still required
 On the latest production SHA, using a dedicated test account (not real financial or journal data), open a completed non-sensitive knowledge habit, answer and verify feedback and one XP award; reopen/retry and verify no additional award; check Mi aprendizaje / Próximos repasos for valid new evidence; test a sensitive routine and verify no bonus or assessment; verify history/cross-habit consent and existing preferences. Run the opt-in live quality benchmark with separately approved credentials and review results. Collect representative telemetry before enabling model routing. Verify a new main merge reaches the public production domain automatically. Do not mark these live checks passed based solely on mocked integration tests. Keep active routing off until sufficient approved evidence is available.
+
+## Availability recovery and evaluation transparency (2026-12-24)
+- When bounded provider recovery exhausts its attempts, offer a rotating local reflection question or explicitly ungraded feedback. Base XP remains server-awarded atomically; no fabricated rubric or knowledge observation. Novelty is best effort in degraded mode.
+- Authentication, consent, completion verification, Firestore availability and award writer remain required. No offline XP claims.
+- Next: expose persisted rubric and evidence in LTC, distinguish participation from demonstrated learning, show evaluation availability and award history, and add production telemetry/verification. Provide concise evaluation explanations, not hidden model reasoning.

@@ -16,6 +16,10 @@ const hook=registerHooks({resolve(specifier,context,next){
  return next(specifier,context)
 }})
 export async function loadHabitHandler(){
- try{return await import('../../src/app/api/ltc/habit-challenges/route.ts')}
+ try{
+  const handler=await import('../../src/app/api/ltc/habit-challenges/route.ts')
+  const {habitProgressStore}=await import('../../src/lib/habitProgress.ts')
+  return {...handler,habitProgressStore}
+ }
  finally{hook.deregister()}
 }

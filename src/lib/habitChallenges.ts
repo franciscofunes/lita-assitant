@@ -277,7 +277,9 @@ export function selectLearningRecommendation(review:KnowledgeReviewItem[],input:
  const avoidConcepts=items.filter(item=>recentlyAsked(item.concept)).slice(0,3).map(item=>item.concept)
  // A due concept remains due, but don't hammer the same recently asked topic.
  const eligible=items.filter(item=>!recentlyAsked(item.concept))
- // Prefer unresolved formative evidence over routine recall, while retaining\n // the existing recent-question cooldown and due-date eligibility.\n const due=selectSpacedReview(eligible.filter(item=>item.status==='reinforce'),input.day)??selectSpacedReview(eligible,input.day)
+ // Prefer unresolved formative evidence over routine recall, while retaining
+ // the existing recent-question cooldown and due-date eligibility.
+ const due=selectSpacedReview(eligible.filter(item=>item.status==='reinforce'),input.day)??selectSpacedReview(eligible,input.day)
  const slot=Math.floor(Date.parse(input.period+'T00:00:00Z')/86400000/(input.frequency==='weekly'?7:1))
  const choose=(angles:string[])=>angles[((slot%angles.length)+angles.length)%angles.length]
  if(due)return {strategy:due.reason==='reinforce'?'reinforce':'retrieval',focus:due.concept,angle:due.reason==='reinforce'?choose(['distinguir dos ideas con un ejemplo sencillo','detectar y explicar un error en un caso','predecir un resultado con una pista breve']):choose(['resolver un caso distinto sin mostrar la solución','comparar dos escenarios','explicar un límite o excepción']),avoidConcepts}

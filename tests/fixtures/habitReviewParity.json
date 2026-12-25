@@ -1,0 +1,70 @@
+[
+  {
+    "name": "reinforcement before overdue retrieval",
+    "today": "2026-12-25",
+    "observations": [
+      [
+        "Redis",
+        "2026-12-01",
+        "demonstrated"
+      ],
+      [
+        "Cache",
+        "2026-12-24",
+        "partial"
+      ]
+    ],
+    "expected": "Cache"
+  },
+  {
+    "name": "future reinforcement does not displace due recall",
+    "today": "2026-12-25",
+    "observations": [
+      [
+        "Redis",
+        "2026-12-01",
+        "demonstrated"
+      ],
+      [
+        "Cache",
+        "2026-12-25",
+        "partial"
+      ]
+    ],
+    "expected": "Redis"
+  },
+  {
+    "name": "negative evidence resets interval",
+    "today": "2026-12-25",
+    "observations": [
+      [
+        "Redis",
+        "2026-12-01",
+        "demonstrated"
+      ],
+      [
+        "Redis",
+        "2026-12-10",
+        "demonstrated"
+      ],
+      [
+        "Redis",
+        "2026-12-24",
+        "misconception"
+      ]
+    ],
+    "expected": "Redis"
+  },
+  {
+    "name": "no review due",
+    "today": "2026-12-25",
+    "observations": [
+      [
+        "Redis",
+        "2026-12-24",
+        "demonstrated"
+      ]
+    ],
+    "expected": null
+  }
+]

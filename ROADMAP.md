@@ -1,0 +1,27 @@
+# LTC + Lita habit evolution roadmap
+
+Canonical plan for habit challenges across this backend and franciscofunes/lleva-tus-cuentas. Updated 2026-12-25. Do not duplicate status in the frontend.
+
+## Status and acceptance gates
+| Phase | Status | Acceptance |
+|---|---|---|
+| P0 Availability | Merged PR #94; production verification pending | Exact main SHA live; provider outage and novelty exhaustion yield usable challenge and atomic base XP |
+| P1 Reliability | Next | Optional history failures degrade safely; bounded retries; fallback question provenance; no duplicate awards; preserve answer on retry |
+| P2 Evaluation transparency | Planned | Versioned persisted rubric, evidence quotes validated against answer, concise explanations, explicit ungraded status, legacy compatibility |
+| P3 LTC UI | Planned | Render rubric and award breakdown on initial response and reopen; mobile light/dark; no fabricated grades |
+| P4 Evolution | Planned | Separate participation XP from learning evidence; dated trends, per-habit history, reinforcement and spaced review; no invented mastery percentages |
+| P5 Quality and release | Planned | Synthetic lifecycle and adversarial evals, latency and fallback telemetry without user content, exact production SHA and authenticated isolated QA |
+
+## Execution contract
+Read applicable AGENTS.md and relevant feature docs (docs/ltc-habit-challenges.md; frontend docs/personal-planner.md). Inspect current main, open PRs and CI before choosing first unfinished phase. Use one reviewable PR per coherent change. Backend additive contract before frontend consumer. Preserve consent, owner scope, sensitive-topic restrictions and atomic XP receipts. No real financial data in tests. Never expose hidden reasoning; explain evaluation using observable criteria and evidence. Record PR, commit, CI and production evidence here; distinguish implemented, merged, deployed and verified. Never mark done on inference. Stop on blockers and record next action.
+
+## Harness
+Use GitHub and Vercel connectors for live state; existing test suites for deterministic verification. Optional design plugin for UI exploration. Delegate independent backend, frontend, QA/security and deployment reviews when supported; orchestrator owns integration and status. Add focused repo-local skills only for repeated workflows, with trigger descriptions and tests. No new custom MCP server required. Keep credentials in existing secure stores.
+
+## References
+- https://developers.openai.com/cookbook/examples/codex/iterating-development-workflows-with-codex
+- https://developers.openai.com/blog/skills-agents-sdk
+- https://developers.openai.com/plugins/concepts/skills
+
+## Handoff
+Next: P1, inspect optional history query failure and fallback provenance; verify PR #94 production separately. P2 must persist rubric without granting new XP on replay. Existing records without rubric remain ungraded/unknown, not zero.

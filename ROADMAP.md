@@ -6,8 +6,8 @@ Canonical plan for habit challenges across this backend and franciscofunes/lleva
 | Phase | Status | Acceptance |
 |---|---|---|
 | P0 Availability | Merged PR #94; production verification pending | Exact main SHA live; provider outage and novelty exhaustion yield usable challenge and atomic base XP |
-| P1 Reliability | History recovery merged; fallback mode fix in review | Optional history failures degrade safely; bounded retries; fallback question provenance; no duplicate awards; preserve answer on retry |
-| P2 Evaluation transparency | Planned | Versioned persisted rubric, evidence quotes validated against answer, concise explanations, explicit ungraded status, legacy compatibility |
+| P1 Reliability | History recovery, fallback mode #97 and LTC draft #369 merged; provenance pending | Optional history failures degrade safely; bounded retries; fallback question provenance; no duplicate awards; preserve answer on retry |
+| P2 Evaluation transparency | Receipt status API in review | Versioned persisted rubric, evidence quotes validated against answer, concise explanations, explicit ungraded status, legacy compatibility |
 | P3 LTC UI | Planned | Render rubric and award breakdown on initial response and reopen; mobile light/dark; no fabricated grades |
 | P4 Evolution | Planned | Separate participation XP from learning evidence; dated trends, per-habit history, reinforcement and spaced review; no invented mastery percentages |
 | P5 Quality and release | Planned | Synthetic lifecycle and adversarial evals, latency and fallback telemetry without user content, exact production SHA and authenticated isolated QA |
@@ -29,3 +29,5 @@ Next: P1, verify fallback reflection regression and production; preserve answer 
 ## Cross-repo checkpoint
 - LTC PR [#369](https://github.com/franciscofunes/lleva-tus-cuentas/pull/369): draft recovery implemented, review/CI pending. Session storage, 30-minute restore window, matching account/habit/period/question; no automatic submission. Expiration checked on access, not guaranteed physical deletion at deadline. Verify production and privacy lifecycle before closing P1.
 - Next: explicit fallback provenance and evaluation status, with compatible Firestore rules rollout.
+
+- P2 first increment: expose validated existing version-1 receipt rubric and graded/ungraded/unknown status on API response; no schema migration or XP recalculation. Evidence quotes, explicit question provenance, frontend rendering and integration verification remain pending. LTC #369 and Lita #98 merged; production builds triggered, readiness not yet verified.

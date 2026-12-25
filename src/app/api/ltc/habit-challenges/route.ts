@@ -220,7 +220,8 @@ export async function POST(req:NextRequest){
   })
   // Novelty and provider availability are quality signals, not prerequisites
   // for participation. Local recovery never claims to assess correctness.
-  if(!generated){
+  const localRecovery=!generated
+  if(localRecovery){
    const questions=[
     '¿Qué aprendiste hoy al completar este hábito y cómo lo aplicarías la próxima vez?',
     '¿Qué decisión concreta tomaste hoy durante este hábito y qué cambiarías mañana?',
@@ -235,7 +236,7 @@ export async function POST(req:NextRequest){
    rawEvaluation=undefined
    console.warn('[habit-challenges] local recovery',{action:input.action,reason:repeated?'novelty':'provider_unavailable'})
   }
-  const challenge:Challenge=existing?{...existing,answer:input.answer,feedback:generated}:{habitId:input.habitId,period:input.period,day:input.day,title:input.title,mode:input.mode,frequency:input.frequency,question:generated,answer:'',feedback:''}
+  const challenge:Challenge=existing?{...existing,answer:input.answer,feedback:generated}:{habitId:input.habitId,period:input.period,day:input.day,title:input.title,mode:localRecovery?'reflection':input.mode,frequency:input.frequency,question:generated,answer:'',feedback:''}
   if(progress&&existing&&doc&&input.action==='evaluate'){
    const memory=recordKnowledge?extractPersistentKnowledge(rawEvaluation,challenge,isSensitiveHabitTopic):null
    const result=await progress.save(memory?{...challenge,...memory}:challenge,doc.updateTime,scoreChallenge(rawEvaluation,existing.mode,existing.title,existing.question))

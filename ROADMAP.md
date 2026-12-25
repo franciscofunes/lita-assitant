@@ -6,7 +6,7 @@ Canonical plan for habit challenges across this backend and franciscofunes/lleva
 | Phase | Status | Acceptance |
 |---|---|---|
 | P0 Availability | Merged PR #94; production verification pending | Exact main SHA live; provider outage and novelty exhaustion yield usable challenge and atomic base XP |
-| P1 Reliability | Next | Optional history failures degrade safely; bounded retries; fallback question provenance; no duplicate awards; preserve answer on retry |
+| P1 Reliability | History recovery merged; fallback mode fix in review | Optional history failures degrade safely; bounded retries; fallback question provenance; no duplicate awards; preserve answer on retry |
 | P2 Evaluation transparency | Planned | Versioned persisted rubric, evidence quotes validated against answer, concise explanations, explicit ungraded status, legacy compatibility |
 | P3 LTC UI | Planned | Render rubric and award breakdown on initial response and reopen; mobile light/dark; no fabricated grades |
 | P4 Evolution | Planned | Separate participation XP from learning evidence; dated trends, per-habit history, reinforcement and spaced review; no invented mastery percentages |
@@ -24,4 +24,4 @@ Use GitHub and Vercel connectors for live state; existing test suites for determ
 - https://developers.openai.com/plugins/concepts/skills
 
 ## Handoff
-Next: P1, inspect optional history query failure and fallback provenance; verify PR #94 production separately. P2 must persist rubric without granting new XP on replay. Existing records without rubric remain ungraded/unknown, not zero.
+Next: P1, verify fallback reflection regression and production; preserve answer drafts and plan explicit provenance. Optional history recovery is merged. Local fallback uses existing reflection mode to avoid a Firestore rules migration; explicit provenance remains pending. CI and production verification remain pending. P2 must persist rubric without granting new XP on replay. Existing records without rubric remain ungraded/unknown, not zero.

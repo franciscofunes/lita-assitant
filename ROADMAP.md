@@ -7,9 +7,9 @@ Canonical plan for habit challenges across this backend and franciscofunes/lleva
 |---|---|---|
 | P0 Availability | Merged PR #94; production verification pending | Exact main SHA live; provider outage and novelty exhaustion yield usable challenge and atomic base XP |
 | P1 Reliability | History recovery, fallback mode #97 and LTC draft #369 merged; provenance pending | Optional history failures degrade safely; bounded retries; fallback question provenance; no duplicate awards; preserve answer on retry |
-| P2 Evaluation transparency | Receipt status API in review | Versioned persisted rubric, evidence quotes validated against answer, concise explanations, explicit ungraded status, legacy compatibility |
-| P3 LTC UI | LTC #370 in review | Render rubric and award breakdown on initial response and reopen; mobile light/dark; no fabricated grades |
-| P4 Evolution | Planned | Separate participation XP from learning evidence; dated trends, per-habit history, reinforcement and spaced review; no invented mastery percentages |
+| P2 Evaluation transparency | #99 and #100 merged and deployed; runtime QA pending | Versioned persisted rubric, evidence quotes validated against answer, concise explanations, explicit ungraded status, legacy compatibility |
+| P3 LTC UI | LTC #370 merged and READY; visual QA pending | Render rubric and award breakdown on initial response and reopen; mobile light/dark; no fabricated grades |
+| P4 Evolution | P4.1 historical assessments in review | Separate participation XP from learning evidence; dated trends, per-habit history, reinforcement and spaced review; no invented mastery percentages |
 | P5 Quality and release | Planned | Synthetic lifecycle and adversarial evals, latency and fallback telemetry without user content, exact production SHA and authenticated isolated QA |
 
 ## Execution contract
@@ -35,3 +35,5 @@ Next: P1, verify fallback reflection regression and production; preserve answer 
 - PR #99 merged at 9384031; production deployment dpl_83BsruLcPzvP9Rt9ZYqNXa1WPBVL initiated. Previous LTC #369 and Lita #98 verified READY on production domains. P2 evidence increment: optional literal excerpts validated against answer, persisted atomically in owner-readable award receipt, no XP changes. CI, authenticated lifecycle, frontend rendering and explicit provenance pending. Next: frontend rubric and evidence display, including ungraded/unknown states.
 
 - PR #100 merged at 397fec2; production deployment dpl_SderZwH7NTrbYLULeQ4BJRuVfT9p last observed QUEUED. LTC [#370](https://github.com/franciscofunes/lleva-tus-cuentas/pull/370) adds modal rubric/evidence and preserves API metadata. CI, reopen contract, authenticated mobile/desktop visual review and production verification remain acceptance gates. Next: P4 learning evolution, after closing these gates; explicit fallback provenance still pending.
+
+- P4.1: existing owner-only progress history returns validated rubric/status alongside XP, bounded to latest 20 receipts. No answer excerpts, no new queries or XP changes. LTC #370 production READY at 989e452; Lita #101 deployment initiated at 0037b65. Next P4.2: frontend analytics with explicit sample window, graded counts and no mastery claims. CI and authenticated QA pending.

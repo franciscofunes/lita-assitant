@@ -72,3 +72,12 @@ export function attachHabitEvidence(award:Award,raw:unknown,answer:string):Award
  if(!award.rubric||typeof raw!=='string')return award
  try{const value=JSON.parse(raw.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/gi,''));return {...award,evidence:validatedHabitEvidence(value.evidence,answer,award.rubric)}}catch{return award}
 }
+
+// History intentionally excludes answer excerpts and all free-form content.
+export function publicHabitAssessment(fields:unknown){
+ const receipt=publicHabitReceipt(fields)
+ if(!receipt)return null
+ const f=fields as Record<string,{stringValue?:string,integerValue?:string}>
+ const evaluation=readHabitEvaluation({challengeKey:f.challengeKey,xp:f.xp,base:f.base,bonus:f.bonus,version:f.version,rubric:f.rubric},f.challengeKey.stringValue!)
+ return {...receipt,evaluation}
+}

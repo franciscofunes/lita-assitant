@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {validatedHabitEvidence,scoreChallenge,awardId,progressAfter,needsHabitAwardWriter,readHabitAwardFields,readHabitEvaluation,publicHabitReceipt} from '../src/lib/habitScoring.ts'
+import {publicHabitAssessment,validatedHabitEvidence,scoreChallenge,awardId,progressAfter,needsHabitAwardWriter,readHabitAwardFields,readHabitEvaluation,publicHabitReceipt} from '../src/lib/habitScoring.ts'
 const raw=(rubric,eligible=true)=>JSON.stringify({feedback:'Bien',eligible,rubric})
 test('base award for participation, bounded quiz bonus',()=>{
  assert.deepEqual(scoreChallenge(raw({relevance:2,clarity:2,application:2}),'quiz','Redis','Explicá una clave'),{xp:20,base:10,bonus:10,rubric:{relevance:2,clarity:2,application:2},version:1})
@@ -52,4 +52,13 @@ test('evidence only contains bounded literal answer excerpts for demonstrated cr
  assert.deepEqual(validatedHabitEvidence({relevance:'Redis almacena claves',clarity:'inventado',application:'Redis'},'Redis almacena claves',rubric),{relevance:'Redis almacena claves'})
  assert.deepEqual(validatedHabitEvidence({relevance:'x'.repeat(161)},'x'.repeat(161),rubric),{})
  assert.deepEqual(validatedHabitEvidence({relevance:'Redis'},'Redis',null),{})
+})
+
+test('historical assessment exposes scores but never answer evidence',()=>{
+ const fields={habitId:{stringValue:'learn'},day:{stringValue:'2026-12-09'},challengeKey:{stringValue:'daily-2026-12-09'},xp:{integerValue:'18'},base:{integerValue:'10'},bonus:{integerValue:'8'},version:{integerValue:'1'},rubric:{stringValue:'{"relevance":2,"clarity":2,"application":1}'},evidence:{stringValue:'private answer'}}
+ const result=publicHabitAssessment(fields)
+ assert.deepEqual(result.evaluation,{status:'graded',version:1,rubric:{relevance:2,clarity:2,application:1}})
+ assert.equal(JSON.stringify(result).includes('private answer'),false)
+ assert.deepEqual(publicHabitAssessment({...fields,rubric:undefined}).evaluation,{status:'unknown'})
+ assert.equal(publicHabitAssessment({...fields,xp:{integerValue:'999'}}),null)
 })

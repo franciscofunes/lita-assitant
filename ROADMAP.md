@@ -31,3 +31,5 @@ Next: P1, verify fallback reflection regression and production; preserve answer 
 - Next: explicit fallback provenance and evaluation status, with compatible Firestore rules rollout.
 
 - P2 first increment: expose validated existing version-1 receipt rubric and graded/ungraded/unknown status on API response; no schema migration or XP recalculation. Evidence quotes, explicit question provenance, frontend rendering and integration verification remain pending. LTC #369 and Lita #98 merged; production builds triggered, readiness not yet verified.
+
+- PR #99 merged at 9384031; production deployment dpl_83BsruLcPzvP9Rt9ZYqNXa1WPBVL initiated. Previous LTC #369 and Lita #98 verified READY on production domains. P2 evidence increment: optional literal excerpts validated against answer, persisted atomically in owner-readable award receipt, no XP changes. CI, authenticated lifecycle, frontend rendering and explicit provenance pending. Next: frontend rubric and evidence display, including ungraded/unknown states.

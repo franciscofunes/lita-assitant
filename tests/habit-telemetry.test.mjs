@@ -63,3 +63,17 @@ test('unknown token fields and gateway fallback never become fabricated cost',as
  const report=summarizeMetrics(f.rows(),{gateway:{'model-a':{inputPerMillion:1,outputPerMillion:1}}})
  assert.equal(report.requests.successful,0);assert.equal(report.providers[0].completeUsageCalls,1);assert.equal(report.providers[0].estimatedCostUsd,null)
 })
+
+test('assessment metrics classify only confirmed fresh evaluations and reject arbitrary values',()=>{
+ const rows=[]
+ for(const outcome of ['graded','participation_non_quiz','participation_ungraded_quiz','participation_fallback','already_awarded_day']){
+  const f=fixture();f.telemetry.markAssessment(outcome);f.telemetry.finish(200);rows.push(...f.rows())
+ }
+ const invalid=fixture();invalid.telemetry.markAssessment('private title');invalid.telemetry.finish(200)
+ assert.equal(invalid.rows()[0].assessmentOutcome,undefined)
+ assert.ok(!invalid.lines.join('').includes('private title'))
+ const replay=fixture();replay.telemetry.markAssessment('graded');replay.telemetry.markCacheHit();replay.telemetry.finish(200);assert.equal(replay.rows()[0].assessmentOutcome,undefined)
+ const failed=fixture();failed.telemetry.markAssessment('graded');failed.telemetry.finish(503);assert.equal(failed.rows()[0].assessmentOutcome,undefined)
+ const report=summarizeMetrics([...rows,...invalid.rows(),...replay.rows(),...failed.rows()])
+ assert.deepEqual(report.assessmentOutcomes,{graded:1,participation_non_quiz:1,participation_ungraded_quiz:1,participation_fallback:1,already_awarded_day:1})
+})

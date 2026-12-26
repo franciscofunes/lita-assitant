@@ -88,3 +88,12 @@ test('assessment metrics classify only confirmed fresh evaluations and reject ar
  assert.equal(summarizeMetrics([]).latencyBudgets.open.status,'insufficient_sample')
  assert.equal(summarizeMetrics([row('open',1)]).latencyBudgets.open.status,'insufficient_sample')
  })
+
+test('provider health separates rate limits, server errors and task samples without recommending a winner',()=>{
+ const base={provider:'groq',model:'test/model',action:'open'}
+ const rows=[{...base,event:'provider_attempt'},{...base,event:'draft_decision',decision:'accepted'},...[[429,'http_error'],[503,'http_error'],[null,'timeout'],[200,'ok']].map(([status,outcome])=>({...base,event:'completion',stage:'generation',status,outcome,durationMs:100})),{...base,action:'evaluate',event:'completion',stage:'generation',status:200,outcome:'ok',durationMs:50}]
+ const [open,evaluate]=summarizeMetrics(rows).providerHealth
+ assert.equal(open.rateLimited,1);assert.equal(open.serverErrors,1);assert.equal(open.timeouts,1);assert.equal(open.completionSuccessRate,.25);assert.equal(open.acceptedPerAttempt,1);assert.equal(open.sampleStatus,'insufficient_sample');assert.equal(evaluate.acceptedPerAttempt,null);assert.equal(evaluate.completionSuccessRate,1)
+ assert.deepEqual(summarizeMetrics([]).providerHealth,[])
+ assert.equal(summarizeMetrics(Array.from({length:50},()=>({...base,event:'provider_attempt'}))).providerHealth[0].sampleStatus,'review_required')
+})

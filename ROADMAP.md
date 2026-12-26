@@ -1,6 +1,6 @@
 # LTC + Lita habit evolution roadmap
 
-Canonical plan for habit challenges across this backend and franciscofunes/lleva-tus-cuentas. Updated 2026-12-25. Do not duplicate status in the frontend.
+Canonical plan for habit challenges across this backend and franciscofunes/lleva-tus-cuentas. Updated 2026-12-26. Do not duplicate status in the frontend.
 
 ## Status and acceptance gates
 | Phase | Status | Acceptance |
@@ -24,7 +24,7 @@ Use GitHub and Vercel connectors for live state; existing test suites for determ
 - https://developers.openai.com/plugins/concepts/skills
 
 ## Handoff
-Current: P5.1 merged and both exact production SHAs READY. P5.2a assessment outcome observability and Nubi/answered-history diagnostics in review. Merge after CI, then verify selected habit in an authenticated isolated account and continue P5.2 provider health/reporting using representative telemetry (no user content). P5.3 latency/reliability budgets and P5.4 isolated authenticated production QA remain pending. Explicit fallback provenance, independent deployed Firestore rules verification and actual mobile QA remain open; local fallback stays reflection. Never recalculate XP on replay.
+Current: P5.1 merged and both exact production SHAs READY. P5.2a assessment outcome observability and Nubi/answered-history diagnostics in review. Merge after CI, then verify selected habit in an authenticated isolated account and continue P5.2 provider health/reporting using representative telemetry (no user content). P5.3 report increments a/b merged; c in review, representative data and runtime tuning decisions pending. P5.4 isolated authenticated production QA remains pending. Explicit fallback provenance, independent deployed Firestore rules verification and actual mobile QA remain open; local fallback stays reflection. Never recalculate XP on replay.
 
 ## Cross-repo checkpoint
 - LTC PR [#369](https://github.com/franciscofunes/lleva-tus-cuentas/pull/369): draft recovery implemented, review/CI pending. Session storage, 30-minute restore window, matching account/habit/period/question; no automatic submission. Expiration checked on access, not guaranteed physical deletion at deadline. Verify production and privacy lifecycle before closing P1.
@@ -55,7 +55,7 @@ Current: P5.1 merged and both exact production SHAs READY. P5.2a assessment outc
 |---|---|---|
 | P5.1 Automated lifecycle regressions | Merged; exact deployments READY | Existing real-handler synthetic Firestore/provider harness: accepted objective, valid/invalid rubric and quotes, reopen/replay, progress history privacy, overlapping evaluation, failed atomic write and retry; existing cross-frequency and conflict tests retained. LTC component regressions: lost response, draft retention, duplicate submit guard, replay display, fallback and review/assessment refresh. Both PR CI must pass before merge. |
 | P5.2 Provider observability | P5.2a assessment outcomes in review | Extend existing provider telemetry/reporting with actionable fallback and error health; no answer, prompt, or private financial content. |
-| P5.3 Performance and reliability | Pending | Measure latency budgets, fallback rates, bounded retry and timeout behavior using synthetic data; preserve consent and XP integrity. |
+| P5.3 Performance and reliability | P5.3a/b merged; P5.3c report in review; representative evidence pending | Measure latency budgets, fallback rates, bounded retry and timeout behavior using synthetic data; preserve consent and XP integrity. |
 | P5.4 Authenticated production acceptance | Pending | Verify exact deployed main SHAs and isolated account lifecycle, rules, mobile light/dark, no duplicate awards; no real financial data. |
 
 P5.1 backend local validation: Node 24 `node --test tests/integration/habit-lifecycle.test.mjs` 12/12 passing. The integration suite executes the actual route/scoring/storage with synthetic external seams; overlap is same-process and the existing conflict injection tests model cross-instance races, not a real Firebase concurrency test. No production source, dependencies, XP/Firestore rules or provider configuration changes. Companion LTC [#375](https://github.com/franciscofunes/lleva-tus-cuentas/pull/375), head `13f57a730ab3666373f350acd19886dfe75daaba`: focused Node 24 / Jest 27 / React 18 isolated harness passed 25/25 across both component suites (not full locked build). Both GitHub CI and release evidence pending; no authenticated QA claim.
@@ -86,6 +86,8 @@ P5.1 backend local validation: Node 24 `node --test tests/integration/habit-life
 Nuby's companion roadmap lives in [LTC docs/nuby-aura-roadmap.md](https://github.com/franciscofunes/lleva-tus-cuentas/blob/main/docs/nuby-aura-roadmap.md). Preserve all existing P5 acceptance gates; the companion is a parallel frontend track, not a replacement.
 
 - N1: LTC #380 merged at 8cd6c2bd975ce5f797f00b2f8cc697b371bae8d8; CI partially pending and visual QA outstanding.
-- P5.3b: Lita #117 CI 51892513942 successful; merge pending at checkpoint. P5.3c retry analysis remains evidence-gated; no blind runtime tuning.
-- Next parallel increments: N2 floating companion and P5.3c retry diagnostics. N3 accessible comic overlay follows N2. N4 reflective AI integration requires owner-scoped consent, verified context, bounded requests, safe fallback, and no XP or financial writes. Reuse P5 telemetry/privacy conventions without mixing reflection with graded challenges.
+- P5.3b: Lita #117 CI 51892513942 successful; merged at `cf68a3a32ee2df19103695688b6896400f74c5a8`. Main release verification run 51893373224 completed successfully. P5.3c retry analysis remains evidence-gated; no blind runtime tuning.
+- Current parallel increments: N2 floating companion and P5.3c retry diagnostics in review. N3 accessible comic overlay follows N2. N4 reflective AI integration requires owner-scoped consent, verified context, bounded requests, safe fallback, and no XP or financial writes. Reuse P5 telemetry/privacy conventions without mixing reflection with graded challenges.
 - P5.4 and N5: coordinated authenticated acceptance, mobile/WebGL, accessibility, replay integrity and deployment verification. Neither track is complete until its actual acceptance gates pass.
+
+- P5.3c: add report-only per-action retry diagnostics from fresh request counters. Separate multi-draft requests, multi-provider requests, optional review calls, final HTTP success, accepted-but-failed requests and observed violations of current four-draft/three-provider caps. Exclude missing/inconsistent counters and report sample size; minimum 20 usable requests per action for review. Multi-draft and multi-provider cohorts overlap and are not proof of a particular retry cause. Request latency is not the generation deadline; no timeouts, routing, XP or Firestore behavior changed. Node 24 telemetry suite 9/9 passed with synthetic evidence. CI, representative production export, and authenticated acceptance remain pending. Next: collect representative logs, inspect sample comparability and exact production releases; no automatic runtime tuning. Continue N3 independently after N2 review.

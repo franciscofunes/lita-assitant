@@ -62,3 +62,14 @@ test('historical assessment exposes scores but never answer evidence',()=>{
  assert.deepEqual(publicHabitAssessment({...fields,rubric:undefined}).evaluation,{status:'unknown'})
  assert.equal(publicHabitAssessment({...fields,xp:{integerValue:'999'}}),null)
 })
+
+test('opt-in universal scoring preserves legacy behavior and safety gates',()=>{
+ const output=raw({relevance:2,clarity:2,application:1})
+ for(const mode of ['auto','reflection','action','quiz']){
+  assert.equal(scoreChallenge(output,mode,'Leer','Describí un ejemplo',true).xp,18)
+  assert.equal(scoreChallenge(null,mode,'Leer','Pregunta',true).xp,10)
+  assert.equal(scoreChallenge(output,mode,'Medicación','Pregunta',true).xp,10)
+ }
+ assert.equal(scoreChallenge(output,'unknown','Leer','Pregunta',true).xp,10)
+ assert.equal(scoreChallenge(output,'reflection','Leer','Pregunta').xp,10)
+})

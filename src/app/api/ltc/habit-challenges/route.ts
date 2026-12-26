@@ -243,7 +243,10 @@ export async function POST(req:NextRequest){
    const memory=recordKnowledge?extractPersistentKnowledge(rawEvaluation,challenge,isSensitiveHabitTopic):null
    const assessment=attachHabitEvidence(scoreChallenge(rawEvaluation,existing.mode,existing.title,existing.question+' '+input.answer),rawEvaluation,input.answer)
    const result=await progress.save(memory?{...challenge,...memory}:challenge,doc.updateTime,assessment)
-   if(result.saved)return json(origin,200,{challenge:{...challenge,award:result.award,newlyAwarded:result.newlyAwarded},evaluation:result.newlyAwarded?(assessment.rubric?{status:'graded',version:assessment.version,rubric:assessment.rubric,...(assessment.evidence?{evidence:assessment.evidence}:{})}:{status:'ungraded',version:assessment.version}):{status:'unknown'}})
+    if(result.saved){
+     telemetry.markAssessment(!result.newlyAwarded?'already_awarded_day':assessment.rubric?'graded':localRecovery?'participation_fallback':existing.mode==='quiz'?'participation_ungraded_quiz':'participation_non_quiz')
+     return json(origin,200,{challenge:{...challenge,award:result.award,newlyAwarded:result.newlyAwarded},evaluation:result.newlyAwarded?(assessment.rubric?{status:'graded',version:assessment.version,rubric:assessment.rubric,...(assessment.evidence?{evidence:assessment.evidence}:{})}:{status:'ungraded',version:assessment.version}):{status:'unknown'}})
+    }
    const winner=await request('GET')
    if(winner.ok){const saved=decode(await winner.json());if(saved.feedback)return await respond(saved)}
    return json(origin,409,{error:'El desafío cambió. Volvé a abrirlo.'})

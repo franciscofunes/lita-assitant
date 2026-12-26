@@ -3,6 +3,8 @@ export const habitMetricTag='[habit-ai-metric]'
 type Stage='generation'|'knowledge_review'|'novelty_review'
 type Provider={id:string,model:string,fallbackModels?:string[]}
 type Decision='accepted'|'lexical_repeat'|'semantic_repeat'|'invalid_output'
+type AssessmentOutcome='graded'|'participation_non_quiz'|'participation_ungraded_quiz'|'participation_fallback'|'already_awarded_day'
+const assessmentOutcomes=new Set<AssessmentOutcome>(['graded','participation_non_quiz','participation_ungraded_quiz','participation_fallback','already_awarded_day'])
 type Outcome='ok'|'http_error'|'invalid_response'|'timeout'|'network_error'
 type Sink=(line:string)=>void
 const safeModel=(model:unknown)=>typeof model==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,159}$/.test(model)?model:'unknown'
@@ -19,6 +21,7 @@ export function createHabitTelemetry(action:'open'|'evaluate',sink:Sink=line=>co
  let calls=0,drafts=0,accepted=0,lexicalRejected=0,semanticRejected=0,invalidDrafts=0,providersTried=0,cacheHit=false,finished=false
  let promptTokens=0,completionTokens=0,reportedTotalTokens=0,usageCompleteCalls=0
  let winner:ReturnType<typeof providerFields>|null=null
+ let assessment:AssessmentOutcome|undefined
  const emit=(event:string,fields:object)=>{try{sink(habitMetricTag+' '+JSON.stringify({version:1,event,action,...fields}))}catch{/* Observability must never affect the user request. */}}
  const providerAttempt=(p:Provider)=>{providersTried++;emit('provider_attempt',{...providerFields(p),attempt:providersTried})}
  const providerFailure=(p:Provider,reason:'auth'|'exception')=>emit('provider_failure',{...providerFields(p),reason})
@@ -51,8 +54,8 @@ export function createHabitTelemetry(action:'open'|'evaluate',sink:Sink=line=>co
   // No context, policy payload or habit classification in logs.
   emit('routing',{mode,reason:reason==='default_context'?'unchanged':reason,preferred:preferred?providerFields({id:preferred.provider,model:preferred.model}):null})
  }
- return {providerAttempt,providerFailure,decision,completion,routing,markCacheHit:()=>{cacheHit=true},finish:(status:number)=>{
+ return {providerAttempt,providerFailure,decision,completion,routing,markAssessment:(value:AssessmentOutcome)=>{if(action==='evaluate'&&assessmentOutcomes.has(value))assessment=value},markCacheHit:()=>{cacheHit=true},finish:(status:number)=>{
   if(finished)return;finished=true
-  emit('request',{status,durationMs:duration(clock()-start),calls,drafts,accepted,lexicalRejected,semanticRejected,invalidDrafts,providersTried,fallbackUsed:providersTried>1,cacheHit,promptTokens,completionTokens,reportedTotalTokens,usageCompleteCalls,winner})
+  emit('request',{status,durationMs:duration(clock()-start),calls,drafts,accepted,lexicalRejected,semanticRejected,invalidDrafts,providersTried,fallbackUsed:providersTried>1,cacheHit,promptTokens,completionTokens,reportedTotalTokens,usageCompleteCalls,winner,...(assessment&&!cacheHit&&status>=200&&status<300?{assessmentOutcome:assessment}:{})})
  }}
 }

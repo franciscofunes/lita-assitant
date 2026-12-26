@@ -50,7 +50,9 @@ export function summarizeMetrics(rows,rates={}){
  }
  const providers=[...groups.values()].map(({latencies,stages,costUsd,...g})=>({...g,estimatedCostUsd:g.pricedCalls?costUsd:null,unpricedCalls:g.calls-g.pricedCalls,p50Ms:percentile(latencies,.5),p95Ms:percentile(latencies,.95),stages:Object.fromEntries(Object.entries(stages).map(([name,{latencies,...s}])=>[name,{...s,p50Ms:percentile(latencies,.5),p95Ms:percentile(latencies,.95)}]))}))
  const routing=rows.filter(r=>r.event==='routing').reduce((acc,r)=>{const key=['off','shadow','active'].includes(r.mode)?r.mode:'unknown';acc[key]=(acc[key]||0)+1;return acc},{})
- return {routing,requests:{total:requests.length,successful:requests.filter(r=>r.status>=200&&r.status<300).length,cacheHits:requests.filter(r=>r.cacheHit===true).length,fallbackRequests:requests.filter(r=>r.fallbackUsed===true).length,generatedSuccesses:requests.filter(r=>r.accepted>0&&r.status>=200&&r.status<300).length,p50Ms:percentile(requests.map(r=>r.durationMs),.5),p95Ms:percentile(requests.map(r=>r.durationMs),.95)},providers}
+ const outcomeKeys=['graded','participation_non_quiz','participation_ungraded_quiz','participation_fallback','already_awarded_day']
+ const assessmentOutcomes=Object.fromEntries(outcomeKeys.map(key=>[key,requests.filter(r=>r.action==='evaluate'&&r.status>=200&&r.status<300&&!r.cacheHit&&r.assessmentOutcome===key).length]))
+ return {routing,assessmentOutcomes,requests:{total:requests.length,successful:requests.filter(r=>r.status>=200&&r.status<300).length,cacheHits:requests.filter(r=>r.cacheHit===true).length,fallbackRequests:requests.filter(r=>r.fallbackUsed===true).length,generatedSuccesses:requests.filter(r=>r.accepted>0&&r.status>=200&&r.status<300).length,p50Ms:percentile(requests.map(r=>r.durationMs),.5),p95Ms:percentile(requests.map(r=>r.durationMs),.95)},providers}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const [path,ratePath]=process.argv.slice(2)

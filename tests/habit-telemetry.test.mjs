@@ -77,3 +77,14 @@ test('assessment metrics classify only confirmed fresh evaluations and reject ar
  const report=summarizeMetrics([...rows,...invalid.rows(),...replay.rows(),...failed.rows()])
  assert.deepEqual(report.assessmentOutcomes,{graded:1,participation_non_quiz:1,participation_ungraded_quiz:1,participation_fallback:1,already_awarded_day:1})
 })
+
+ test('latency budgets separate fresh successful actions and require adequate samples',()=>{
+ const row=(action,durationMs,extra={})=>({event:'request',action,durationMs,status:200,cacheHit:false,...extra})
+ const rows=[...Array.from({length:20},()=>row('open',13000)),...Array.from({length:20},()=>row('evaluate',10000)),row('evaluate',90000,{cacheHit:true}),row('evaluate',90000,{status:503})]
+ const report=summarizeMetrics(rows)
+ assert.deepEqual(report.latencyBudgets.open,{sampleSize:20,budgetMs:12000,p95Ms:13000,overBudget:20,status:'exceeded'})
+ assert.equal(report.latencyBudgets.evaluate.status,'within_budget')
+ assert.equal(report.latencyBudgets.evaluate.sampleSize,20)
+ assert.equal(summarizeMetrics([]).latencyBudgets.open.status,'insufficient_sample')
+ assert.equal(summarizeMetrics([row('open',1)]).latencyBudgets.open.status,'insufficient_sample')
+ })

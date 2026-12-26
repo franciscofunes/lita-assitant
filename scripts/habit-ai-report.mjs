@@ -52,7 +52,13 @@ export function summarizeMetrics(rows,rates={}){
  const routing=rows.filter(r=>r.event==='routing').reduce((acc,r)=>{const key=['off','shadow','active'].includes(r.mode)?r.mode:'unknown';acc[key]=(acc[key]||0)+1;return acc},{})
  const outcomeKeys=['graded','participation_non_quiz','participation_ungraded_quiz','participation_fallback','already_awarded_day']
  const assessmentOutcomes=Object.fromEntries(outcomeKeys.map(key=>[key,requests.filter(r=>r.action==='evaluate'&&r.status>=200&&r.status<300&&!r.cacheHit&&r.assessmentOutcome===key).length]))
- return {routing,assessmentOutcomes,requests:{total:requests.length,successful:requests.filter(r=>r.status>=200&&r.status<300).length,cacheHits:requests.filter(r=>r.cacheHit===true).length,fallbackRequests:requests.filter(r=>r.fallbackUsed===true).length,generatedSuccesses:requests.filter(r=>r.accepted>0&&r.status>=200&&r.status<300).length,p50Ms:percentile(requests.map(r=>r.durationMs),.5),p95Ms:percentile(requests.map(r=>r.durationMs),.95)},providers}
+ const latencyBudgets=Object.fromEntries(['open','evaluate'].map(action=>{
+  const sample=requests.filter(r=>r.action===action&&r.cacheHit===false&&r.status>=200&&r.status<300)
+  const budgetMs=action==='open'?12000:15000
+  const p95Ms=percentile(sample.map(r=>r.durationMs),.95)
+  return [action,{sampleSize:sample.length,budgetMs,p95Ms,overBudget:sample.filter(r=>r.durationMs>budgetMs).length,status:sample.length<20?'insufficient_sample':p95Ms>budgetMs?'exceeded':'within_budget'}]
+ }))
+ return {routing,assessmentOutcomes,latencyBudgets,requests:{total:requests.length,successful:requests.filter(r=>r.status>=200&&r.status<300).length,cacheHits:requests.filter(r=>r.cacheHit===true).length,fallbackRequests:requests.filter(r=>r.fallbackUsed===true).length,generatedSuccesses:requests.filter(r=>r.accepted>0&&r.status>=200&&r.status<300).length,p50Ms:percentile(requests.map(r=>r.durationMs),.5),p95Ms:percentile(requests.map(r=>r.durationMs),.95)},providers}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const [path,ratePath]=process.argv.slice(2)

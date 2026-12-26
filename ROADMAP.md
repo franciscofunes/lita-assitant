@@ -69,3 +69,5 @@ P5.1 backend local validation: Node 24 `node --test tests/integration/habit-life
 - P5.2b UI checkpoint: LTC #377 implements mode-aware individual assessment labels and bonus wording, with regression tests. Aggregate history still needs server-owned assessment-kind metadata and neutral legacy handling before activation. Keep HABIT_UNIVERSAL_ASSESSMENT off; verify integration, CI, production and sensitive-topic policy. No historical XP changes.
 
 - P5.2c: persist server-owned assessmentKind on new graded atomic receipts and expose only allowlisted kinds in bounded history. Legacy receipts remain unclassified; no backfill or XP changes. Frontend must separate knowledge, response quality and unclassified bonuses. Keep universal flag off pending lifecycle and UI validation.
+
+- P5.2d lifecycle checkpoint: LTC #378 and Lita #112 merged with green targeted CI. Add actual-handler flag-on tests for all four modes, persisted kind, replay, quiz-only knowledge, sensitive answer, invalid rubric and provider outage. CI pending; keep flag off. Remaining activation gates: sensitive-topic policy review, separate per-kind averages and authenticated production QA.

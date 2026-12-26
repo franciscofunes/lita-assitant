@@ -80,3 +80,12 @@ P5.1 backend local validation: Node 24 `node --test tests/integration/habit-life
 - P5.3a: report-only provisional latency budgets for fresh successful open (12s) and evaluate (15s), separate p95 and over-budget counts; minimum 20 observations per action before reporting budget status. These are engineering targets, not measured production baselines. CI and representative telemetry pending. No runtime timeout, retry, routing or XP changes. Next: inspect representative evidence before tuning runtime; P5.4 authenticated acceptance remains open.
 
 - P5.3b: Lita #116 merged at 8f03be004171196779acc4968ce59668adb00e40; CI run 51892370067 last observed in progress. Extend existing offline report with per-provider/model/action HTTP 429 and 5xx counts, completion success rate, accepted drafts per attempt, generation p95 and sample review gate (50 attempts). Reuse existing routing proposal and its stricter human review gates; no automatic ranking or routing change. Representative production metrics and authenticated QA remain pending. Next P5.3c bounded retry analysis after evidence collection.
+
+## Coordinated delivery — Lita and Nuby
+
+Nuby's companion roadmap lives in [LTC docs/nuby-aura-roadmap.md](https://github.com/franciscofunes/lleva-tus-cuentas/blob/main/docs/nuby-aura-roadmap.md). Preserve all existing P5 acceptance gates; the companion is a parallel frontend track, not a replacement.
+
+- N1: LTC #380 merged at 8cd6c2bd975ce5f797f00b2f8cc697b371bae8d8; CI partially pending and visual QA outstanding.
+- P5.3b: Lita #117 CI 51892513942 successful; merge pending at checkpoint. P5.3c retry analysis remains evidence-gated; no blind runtime tuning.
+- Next parallel increments: N2 floating companion and P5.3c retry diagnostics. N3 accessible comic overlay follows N2. N4 reflective AI integration requires owner-scoped consent, verified context, bounded requests, safe fallback, and no XP or financial writes. Reuse P5 telemetry/privacy conventions without mixing reflection with graded challenges.
+- P5.4 and N5: coordinated authenticated acceptance, mobile/WebGL, accessibility, replay integrity and deployment verification. Neither track is complete until its actual acceptance gates pass.

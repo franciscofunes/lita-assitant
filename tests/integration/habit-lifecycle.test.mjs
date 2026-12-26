@@ -252,6 +252,7 @@ test('accepted learning objective, rubric and literal evidence survive submit, r
  assert.equal(saved.fields.knowledgeDay.stringValue,day)
  assert.deepEqual(JSON.parse(saved.fields.knowledgeObservation.stringValue),{concept:'Redis',quote:answer,status:'demonstrated'})
  assert.deepEqual(JSON.parse(receipt.fields.rubric.stringValue),rubric)
+ assert.deepEqual(receipt.fields.assessmentKind,{stringValue:'knowledge'})
  assert.deepEqual(JSON.parse(receipt.fields.evidence.stringValue),expected.evidence)
  assert.equal(number(summary,'xp'),18)
  const modelCount=f.modelCalls.length
@@ -270,7 +271,7 @@ test('accepted learning objective, rubric and literal evidence survive submit, r
  assert.deepEqual(f.docs.get(f.entry()),saved)
  assert.deepEqual(f.docs.get(f.receipt('learn')),receipt)
  assert.deepEqual(f.docs.get(f.summary),summary)
- assert.deepEqual(await f.readProgress(),{progress:{xp:18,completed:1,weekly:0},awards:[{habitId:'learn',day,frequency:'daily',...award,evaluation:{status:'graded',version:1,rubric}}]})
+ assert.deepEqual(await f.readProgress(),{progress:{xp:18,completed:1,weekly:0},awards:[{habitId:'learn',day,frequency:'daily',...award,assessmentKind:'knowledge',evaluation:{status:'graded',version:1,rubric}}]})
 })
 
 test('invalid rubric with usable feedback grants only participation, persists ungraded and replays without extra XP',async t=>{

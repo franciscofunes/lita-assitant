@@ -34,7 +34,7 @@ export async function habitProgressStore(uid:string){
    if(!existing){
     const previous={xp:count(summary?.fields?.xp),completed:count(summary?.fields?.completed),weekly:count(summary?.fields?.weekly)}
     const next=progressAfter(previous,award,c.frequency)
-    writes.push({update:{name:root+awardPath,fields:{habitId:string(c.habitId),day:string(c.day),challengeKey:string(challengeKey(c)),xp:integer(award.xp),base:integer(award.base),bonus:integer(award.bonus),version:integer(award.version),rubric:string(JSON.stringify(award.rubric)),...(award.evidence?{evidence:string(JSON.stringify(award.evidence))}:{})}},currentDocument:{exists:false}})
+    writes.push({update:{name:root+awardPath,fields:{habitId:string(c.habitId),day:string(c.day),challengeKey:string(challengeKey(c)),xp:integer(award.xp),base:integer(award.base),bonus:integer(award.bonus),version:integer(award.version),...(award.rubric?{assessmentKind:string(c.mode==='quiz'?'knowledge':'response_quality')}:{}),rubric:string(JSON.stringify(award.rubric)),...(award.evidence?{evidence:string(JSON.stringify(award.evidence))}:{})}},currentDocument:{exists:false}})
     writes.push({update:{name:root+summaryPath,fields:{xp:integer(next.xp),completed:integer(next.completed),weekly:integer(next.weekly)}},currentDocument:summary?{updateTime:summary.updateTime}:{exists:false}})
    }
    const response=await call(':commit',{method:'POST',body:JSON.stringify({writes})})
@@ -51,7 +51,7 @@ export async function habitProgressStore(uid:string){
   const summary=await get(summaryPath)
   const progress={xp:count(summary?.fields?.xp),completed:count(summary?.fields?.completed),weekly:count(summary?.fields?.weekly)}
   if(!includeHistory)return {progress}
-  const response=await call(owner+':runQuery',{method:'POST',body:JSON.stringify({structuredQuery:{from:[{collectionId:'plannerHabitAwards'}],orderBy:[{field:{fieldPath:'day'},direction:'DESCENDING'}],limit:20,select:{fields:['habitId','day','challengeKey','xp','base','bonus','version','rubric'].map(fieldPath=>({fieldPath}))}}})})
+  const response=await call(owner+':runQuery',{method:'POST',body:JSON.stringify({structuredQuery:{from:[{collectionId:'plannerHabitAwards'}],orderBy:[{field:{fieldPath:'day'},direction:'DESCENDING'}],limit:20,select:{fields:['habitId','day','challengeKey','xp','base','bonus','version','rubric','assessmentKind'].map(fieldPath=>({fieldPath}))}}})})
   if(!response.ok){console.warn('[habit-progress] firestore history status',response.status);throw Error('PROGRESS_STORAGE')}
   const rows=await response.json() as {document?:Doc}[]
   const awards=rows.flatMap(row=>{const entry=publicHabitAssessment(row.document?.fields);return entry?[entry]:[]})

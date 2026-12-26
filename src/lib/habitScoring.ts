@@ -81,5 +81,6 @@ export function publicHabitAssessment(fields:unknown){
  if(!receipt)return null
  const f=fields as Record<string,{stringValue?:string,integerValue?:string}>
  const evaluation=readHabitEvaluation({challengeKey:f.challengeKey,xp:f.xp,base:f.base,bonus:f.bonus,version:f.version,rubric:f.rubric},f.challengeKey.stringValue!)
- return {...receipt,evaluation}
+ const kind=f.assessmentKind?.stringValue
+ return {...receipt,evaluation,...(evaluation.status==='graded'&&(kind==='knowledge'||kind==='response_quality')?{assessmentKind:kind}:{})}
 }

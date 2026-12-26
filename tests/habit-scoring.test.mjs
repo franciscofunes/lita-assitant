@@ -73,3 +73,10 @@ test('opt-in universal scoring preserves legacy behavior and safety gates',()=>{
  assert.equal(scoreChallenge(output,'unknown','Leer','Pregunta',true).xp,10)
  assert.equal(scoreChallenge(output,'reflection','Leer','Pregunta').xp,10)
 })
+
+test('history exposes only validated explicit assessment kinds',()=>{
+ const fields={habitId:{stringValue:'learn'},day:{stringValue:'2026-12-09'},challengeKey:{stringValue:'daily-2026-12-09'},xp:{integerValue:'20'},base:{integerValue:'10'},bonus:{integerValue:'10'},version:{integerValue:'1'},rubric:{stringValue:JSON.stringify({relevance:2,clarity:2,application:2})}}
+ for(const kind of ['knowledge','response_quality'])assert.equal(publicHabitAssessment({...fields,assessmentKind:{stringValue:kind}}).assessmentKind,kind)
+ assert.equal(publicHabitAssessment(fields).assessmentKind,undefined)
+ assert.equal(publicHabitAssessment({...fields,assessmentKind:{stringValue:'invalid'}}).assessmentKind,undefined)
+})

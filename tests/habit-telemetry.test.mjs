@@ -97,3 +97,35 @@ test('provider health separates rate limits, server errors and task samples with
  assert.deepEqual(summarizeMetrics([]).providerHealth,[])
  assert.equal(summarizeMetrics(Array.from({length:50},()=>({...base,event:'provider_attempt'}))).providerHealth[0].sampleStatus,'review_required')
 })
+
+
+test('retry diagnostics separate generation work, reviews, provider attempts and final outcomes',()=>{
+ const row=(extra={})=>({event:'request',action:'open',status:200,durationMs:100,cacheHit:false,calls:1,drafts:1,providersTried:1,accepted:1,...extra})
+ const rows=[
+  row(),row({calls:4,drafts:2,durationMs:300}),row({calls:2,drafts:1,providersTried:2}),
+  row({calls:5,drafts:4,providersTried:3,accepted:0,status:503,durationMs:900}),
+  row({status:503}),row({calls:0,drafts:0,providersTried:0,accepted:0}),
+  row({cacheHit:true,calls:0,drafts:0,providersTried:0,accepted:0}),
+  row({drafts:undefined}),row({calls:1,drafts:2}),row({accepted:-1}),
+  row({action:'evaluate',calls:7,drafts:5,providersTried:4})
+ ]
+ const {open,evaluate}=summarizeMetrics(rows).retryDiagnostics
+ assert.deepEqual(open,{freshRequests:9,sampleSize:6,excludedCounters:3,noDraftRequests:1,multiDraftRequests:2,multiDraftSuccesses:1,multiProviderRequests:2,multiProviderSuccesses:1,multiDraftP95Ms:900,totalDraftCalls:9,totalReviewCalls:4,acceptedButFailedRequests:1,bounds:{maxDrafts:4,maxProviders:3},draftLimitExceeded:0,providerLimitExceeded:0,sampleStatus:'insufficient_sample'})
+ assert.equal(evaluate.draftLimitExceeded,1);assert.equal(evaluate.providerLimitExceeded,1)
+ assert.equal(summarizeMetrics([]).retryDiagnostics.open.multiDraftP95Ms,null)
+ assert.equal(summarizeMetrics(Array.from({length:20},()=>row())).retryDiagnostics.open.sampleStatus,'review_required')
+})
+
+test('retry report accepts real telemetry shape without exposing request content',async()=>{
+ const f=fixture(),t=f.telemetry
+ t.providerAttempt(provider)
+ await t.completion(provider,'generation',async()=>response({model:provider.model}))
+ t.decision(provider,'lexical_repeat')
+ await t.completion(provider,'generation',async()=>response({model:provider.model}))
+ await t.completion(provider,'novelty_review',async()=>response({model:provider.model}))
+ t.decision(provider,'accepted');t.finish(200)
+ const report=summarizeMetrics(f.rows()).retryDiagnostics.evaluate
+ assert.equal(report.multiDraftRequests,1);assert.equal(report.multiProviderRequests,0)
+ assert.equal(report.totalDraftCalls,2);assert.equal(report.totalReviewCalls,1)
+ assert.equal(report.multiDraftSuccesses,1)
+})

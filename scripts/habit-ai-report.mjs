@@ -63,7 +63,31 @@ export function summarizeMetrics(rows,rates={}){
   const p95Ms=percentile(sample.map(r=>r.durationMs),.95)
   return [action,{sampleSize:sample.length,budgetMs,p95Ms,overBudget:sample.filter(r=>r.durationMs>budgetMs).length,status:sample.length<20?'insufficient_sample':p95Ms>budgetMs?'exceeded':'within_budget'}]
  }))
- return {routing,assessmentOutcomes,latencyBudgets,providerHealth,requests:{total:requests.length,successful:requests.filter(r=>r.status>=200&&r.status<300).length,cacheHits:requests.filter(r=>r.cacheHit===true).length,fallbackRequests:requests.filter(r=>r.fallbackUsed===true).length,generatedSuccesses:requests.filter(r=>r.accepted>0&&r.status>=200&&r.status<300).length,p50Ms:percentile(requests.map(r=>r.durationMs),.5),p95Ms:percentile(requests.map(r=>r.durationMs),.95)},providers}
+ // Request counters describe observed work, not retry causes or a generation-only deadline.
+ // A provider can fail before issuing a draft; never subtract provider attempts as an exact retry count.
+ const retryDiagnostics=Object.fromEntries(['open','evaluate'].map(action=>{
+  const fresh=requests.filter(r=>r.action===action&&r.cacheHit===false)
+  const valid=r=>integer(r.calls)&&integer(r.drafts)&&integer(r.providersTried)&&integer(r.accepted)&&r.calls>=r.drafts&&r.accepted<=r.drafts
+  const sample=fresh.filter(valid)
+  const multiDrafts=sample.filter(r=>r.drafts>1)
+  const multipleProviders=sample.filter(r=>r.providersTried>1)
+  const succeeded=r=>r.status>=200&&r.status<300
+  const bounds={maxDrafts:4,maxProviders:3}
+  return [action,{
+   freshRequests:fresh.length,sampleSize:sample.length,excludedCounters:fresh.length-sample.length,
+   noDraftRequests:sample.filter(r=>r.drafts===0).length,
+   multiDraftRequests:multiDrafts.length,multiDraftSuccesses:multiDrafts.filter(succeeded).length,
+   multiProviderRequests:multipleProviders.length,multiProviderSuccesses:multipleProviders.filter(succeeded).length,
+   multiDraftP95Ms:percentile(multiDrafts.map(r=>r.durationMs),.95),
+   totalDraftCalls:sample.reduce((n,r)=>n+r.drafts,0),
+   totalReviewCalls:sample.reduce((n,r)=>n+r.calls-r.drafts,0),
+   acceptedButFailedRequests:sample.filter(r=>r.accepted>0&&!succeeded(r)).length,
+   bounds,draftLimitExceeded:sample.filter(r=>r.drafts>bounds.maxDrafts).length,
+   providerLimitExceeded:sample.filter(r=>r.providersTried>bounds.maxProviders).length,
+   sampleStatus:sample.length<20?'insufficient_sample':'review_required'
+  }]
+ }))
+ return {routing,assessmentOutcomes,latencyBudgets,providerHealth,retryDiagnostics,requests:{total:requests.length,successful:requests.filter(r=>r.status>=200&&r.status<300).length,cacheHits:requests.filter(r=>r.cacheHit===true).length,fallbackRequests:requests.filter(r=>r.fallbackUsed===true).length,generatedSuccesses:requests.filter(r=>r.accepted>0&&r.status>=200&&r.status<300).length,p50Ms:percentile(requests.map(r=>r.durationMs),.5),p95Ms:percentile(requests.map(r=>r.durationMs),.95)},providers}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const [path,ratePath]=process.argv.slice(2)

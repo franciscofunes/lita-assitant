@@ -2,7 +2,7 @@ import type {NextRequest} from 'next/server'
 import {verifyLtcFirebaseToken} from '@/lib/statementAuth'
 import {isAllowedLtcAdviceOrigin} from '@/lib/ltcAdvice'
 import {getProviderAttemptOrder,resolveProviderAuthToken} from '@/lib/aiProviders'
-import {attachHabitEvidence,scoreChallenge,judgeInstruction,awardId,needsHabitAwardWriter,readHabitAwardFields,readHabitEvaluation,isSensitiveHabitTopic} from '@/lib/habitScoring'
+import {attachHabitEvidence,scoreChallenge,judgeInstruction,universalJudgeInstruction,universalAssessmentMode,awardId,needsHabitAwardWriter,readHabitAwardFields,readHabitEvaluation,isSensitiveHabitTopic} from '@/lib/habitScoring'
 import {habitProgressStore} from '@/lib/habitProgress'
 import {persistedLearningObjective,type LearningObjective,parseChallengeRequest,modelText,type Challenge,retrieveHabitHistory,recentChallengeOutputs,suggestedChallengeAngle,isRepeatedChallengeOutput,buildHabitLearningProfile,noveltyReviewPrompt,parseNoveltyReview,knowledgeEvidence,knowledgeReviewPrompt,buildKnowledgeReview,selectSpacedReview,extractPersistentKnowledge,persistentKnowledgeReview,mergeKnowledgeReviews,selectLearningRecommendation,crossHabitConcepts,habitProviderOptions,runHabitProviderRecovery,habitGenerationPrompt,habitGenerationMessages} from '@/lib/habitChallenges'
 import {routeHabitProviders} from '@/lib/habitRouting'
@@ -137,7 +137,8 @@ export async function POST(req:NextRequest){
    ...(input.action==='open'?{suggestedAngle:suggestedChallengeAngle(input.period,input.frequency,input.mode)}:{})}
   const recordKnowledge=!!(progress&&input.useHistory&&input.action==='evaluate'&&existing?.mode==='quiz'&&!isSensitiveHabitTopic(existing.title+' '+existing.question+' '+input.answer))
   const recommendLearning=input.useHistory&&context.mode==='quiz'&&!isSensitiveHabitTopic(context.title+(input.action==='evaluate'?' '+(existing?.question||'')+' '+input.answer:''))
-  const prompt=habitGenerationPrompt(input.action,{profile:!!learningProfile,judge:progress&&input.action==='evaluate'&&existing?.mode==='quiz'?judgeInstruction:undefined,recordKnowledge,recommendLearning})
+  const universal=process.env.HABIT_UNIVERSAL_ASSESSMENT==='true'
+  const prompt=habitGenerationPrompt(input.action,{profile:!!learningProfile,judge:progress&&input.action==='evaluate'&&existing?(existing.mode==='quiz'?judgeInstruction:universal&&universalAssessmentMode(existing.mode)?universalJudgeInstruction:undefined):undefined,recordKnowledge,recommendLearning})
   const routing=routeHabitProviders(getProviderAttemptOrder(),input.action,process.env.HABIT_ROUTING_MODE,process.env.HABIT_ROUTING_POLICY,Date.now(),!isSensitiveHabitTopic(context.title+' '+(existing?.question||'')+' '+input.answer))
   const providers=routing.providers
   telemetry.routing(routing.mode,routing.reason,routing.preferred)
@@ -241,7 +242,7 @@ export async function POST(req:NextRequest){
   const challenge:Challenge=existing?{...existing,answer:input.answer,feedback:generated}:{habitId:input.habitId,period:input.period,day:input.day,title:input.title,mode:localRecovery?'reflection':input.mode,frequency:input.frequency,question:generated,answer:'',feedback:'',...(learningObjective?{learningObjective}:{})}
   if(progress&&existing&&doc&&input.action==='evaluate'){
    const memory=recordKnowledge?extractPersistentKnowledge(rawEvaluation,challenge,isSensitiveHabitTopic):null
-   const assessment=attachHabitEvidence(scoreChallenge(rawEvaluation,existing.mode,existing.title,existing.question+' '+input.answer),rawEvaluation,input.answer)
+   const assessment=attachHabitEvidence(scoreChallenge(rawEvaluation,existing.mode,existing.title,existing.question+' '+input.answer,universal),rawEvaluation,input.answer)
    const result=await progress.save(memory?{...challenge,...memory}:challenge,doc.updateTime,assessment)
     if(result.saved){
      telemetry.markAssessment(!result.newlyAwarded?'already_awarded_day':assessment.rubric?'graded':localRecovery?'participation_fallback':existing.mode==='quiz'?'participation_ungraded_quiz':'participation_non_quiz')

@@ -21,7 +21,7 @@ export function summarizeMetrics(rows,rates={}){
  for(const r of rows){
   if(!['completion','draft_decision','provider_attempt','provider_failure'].includes(r.event)||typeof r.provider!=='string'||typeof r.model!=='string')continue
   const key=JSON.stringify([r.provider,r.model,r.action])
-  if(!groups.has(key))groups.set(key,{provider:r.provider,model:r.model,action:r.action,attempts:0,providerFailures:0,calls:0,httpErrors:0,timeouts:0,otherErrors:0,accepted:0,rejected:0,invalidDrafts:0,completeUsageCalls:0,promptTokens:0,completionTokens:0,pricedCalls:0,costUsd:0,latencies:[],stages:{}})
+  if(!groups.has(key))groups.set(key,{provider:r.provider,model:r.model,action:r.action,attempts:0,providerFailures:0,calls:0,httpErrors:0,rateLimited:0,serverErrors:0,timeouts:0,otherErrors:0,accepted:0,rejected:0,invalidDrafts:0,completeUsageCalls:0,promptTokens:0,completionTokens:0,pricedCalls:0,costUsd:0,latencies:[],stages:{}})
   const g=groups.get(key)
   if(r.event==='provider_attempt'){g.attempts++;continue}
   if(r.event==='provider_failure'){g.providerFailures++;continue}
@@ -35,7 +35,7 @@ export function summarizeMetrics(rows,rates={}){
   g.calls++;g.latencies.push(r.durationMs)
   const stage=g.stages[r.stage]??={calls:0,ok:0,matched:0,latencies:[]};stage.calls++;stage.latencies.push(r.durationMs)
   if(r.outcome==='ok'){stage.ok++;if(r.modelMatched===true)stage.matched++}
-  else if(r.outcome==='http_error')g.httpErrors++
+  else if(r.outcome==='http_error'){g.httpErrors++;if(r.status===429)g.rateLimited++;if(integer(r.status)&&r.status>=500&&r.status<=599)g.serverErrors++}
   else if(r.outcome==='timeout')g.timeouts++
   else g.otherErrors++
   if(integer(r.promptTokens))g.promptTokens+=r.promptTokens
@@ -49,6 +49,11 @@ export function summarizeMetrics(rows,rates={}){
   }
  }
  const providers=[...groups.values()].map(({latencies,stages,costUsd,...g})=>({...g,estimatedCostUsd:g.pricedCalls?costUsd:null,unpricedCalls:g.calls-g.pricedCalls,p50Ms:percentile(latencies,.5),p95Ms:percentile(latencies,.95),stages:Object.fromEntries(Object.entries(stages).map(([name,{latencies,...s}])=>[name,{...s,p50Ms:percentile(latencies,.5),p95Ms:percentile(latencies,.95)}]))}))
+ const providerHealth=providers.map(p=>{
+  const failures=p.httpErrors+p.timeouts+p.otherErrors
+  const generation=p.stages.generation
+  return {provider:p.provider,model:p.model,action:p.action,calls:p.calls,rateLimited:p.rateLimited,serverErrors:p.serverErrors,timeouts:p.timeouts,completionSuccessRate:p.calls?(p.calls-failures)/p.calls:null,acceptedPerAttempt:p.attempts?p.accepted/p.attempts:null,generationP95Ms:generation?.p95Ms??null,sampleStatus:p.attempts>=50?'review_required':'insufficient_sample'}
+ })
  const routing=rows.filter(r=>r.event==='routing').reduce((acc,r)=>{const key=['off','shadow','active'].includes(r.mode)?r.mode:'unknown';acc[key]=(acc[key]||0)+1;return acc},{})
  const outcomeKeys=['graded','participation_non_quiz','participation_ungraded_quiz','participation_fallback','already_awarded_day']
  const assessmentOutcomes=Object.fromEntries(outcomeKeys.map(key=>[key,requests.filter(r=>r.action==='evaluate'&&r.status>=200&&r.status<300&&!r.cacheHit&&r.assessmentOutcome===key).length]))
@@ -58,7 +63,7 @@ export function summarizeMetrics(rows,rates={}){
   const p95Ms=percentile(sample.map(r=>r.durationMs),.95)
   return [action,{sampleSize:sample.length,budgetMs,p95Ms,overBudget:sample.filter(r=>r.durationMs>budgetMs).length,status:sample.length<20?'insufficient_sample':p95Ms>budgetMs?'exceeded':'within_budget'}]
  }))
- return {routing,assessmentOutcomes,latencyBudgets,requests:{total:requests.length,successful:requests.filter(r=>r.status>=200&&r.status<300).length,cacheHits:requests.filter(r=>r.cacheHit===true).length,fallbackRequests:requests.filter(r=>r.fallbackUsed===true).length,generatedSuccesses:requests.filter(r=>r.accepted>0&&r.status>=200&&r.status<300).length,p50Ms:percentile(requests.map(r=>r.durationMs),.5),p95Ms:percentile(requests.map(r=>r.durationMs),.95)},providers}
+ return {routing,assessmentOutcomes,latencyBudgets,providerHealth,requests:{total:requests.length,successful:requests.filter(r=>r.status>=200&&r.status<300).length,cacheHits:requests.filter(r=>r.cacheHit===true).length,fallbackRequests:requests.filter(r=>r.fallbackUsed===true).length,generatedSuccesses:requests.filter(r=>r.accepted>0&&r.status>=200&&r.status<300).length,p50Ms:percentile(requests.map(r=>r.durationMs),.5),p95Ms:percentile(requests.map(r=>r.durationMs),.95)},providers}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const [path,ratePath]=process.argv.slice(2)

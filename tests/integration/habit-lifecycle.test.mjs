@@ -15,7 +15,7 @@ const answer='Redis permite guardar resultados en memoria para evitar recalcular
 const feedback='Guardar resultados evita repetir el cálculo; considerá cuándo invalidar la caché.'
 const evaluation=JSON.stringify({feedback,eligible:true,rubric:{relevance:2,clarity:2,application:2},knowledgeObservation:{concept:'Redis',quote:answer,status:'demonstrated'}})
 let seq=0
-function fixture(t,{objectivePersistence=false}={}){
+function fixture(t,{objectivePersistence=false,universalAssessment=false}={}){
  const uid='synthetic-'+(++seq),owner='users/'+uid
  const docs=new Map(),calls=[],modelCalls=[],commits=[]
  let stamp=0,providerReply=({context})=>json({choices:[{message:{content:JSON.stringify(context.answer?{feedback}:{question})}}]})
@@ -32,6 +32,9 @@ function fixture(t,{objectivePersistence=false}={}){
  }
  seedHabit()
  const originalFetch=globalThis.fetch,oldProject=process.env.FIREBASE_PROJECT_ID,oldMode=process.env.HABIT_ROUTING_MODE,oldObjective=process.env.HABIT_OBJECTIVE_PERSISTENCE
+ const oldUniversal=process.env.HABIT_UNIVERSAL_ASSESSMENT
+ process.env.HABIT_UNIVERSAL_ASSESSMENT=String(universalAssessment)
+ t.after(()=>{if(oldUniversal===undefined)delete process.env.HABIT_UNIVERSAL_ASSESSMENT;else process.env.HABIT_UNIVERSAL_ASSESSMENT=oldUniversal})
  process.env.FIREBASE_PROJECT_ID='synthetic-project'
  process.env.HABIT_ROUTING_MODE='off'
  process.env.HABIT_OBJECTIVE_PERSISTENCE=String(objectivePersistence)
@@ -386,3 +389,44 @@ test('automatic challenges are answered but ungraded even with a valid rubric; c
  assert.deepEqual(requests.map(row=>row.assessmentOutcome),['participation_non_quiz',undefined,'graded'])
  assert.ok(requests[1].cacheHit)
 })
+
+for(const mode of ['auto','reflection','action','quiz']){
+ test('universal assessment lifecycle: '+mode,async t=>{
+  const f=fixture(t,{universalAssessment:true})
+  f.reply(({context})=>json({choices:[{message:{content:context.answer?evaluation:JSON.stringify({question})}}]}))
+  const opened=await f.request({mode})
+  assert.equal(opened.status,200)
+  assert.equal(opened.body.challenge.mode,mode)
+  const completed=await f.request({mode,action:'evaluate',answer})
+  assert.equal(completed.status,200)
+  assert.deepEqual(completed.body.challenge.award,{xp:20,base:10,bonus:10})
+  assert.equal(completed.body.evaluation.status,'graded')
+  const kind=mode==='quiz'?'knowledge':'response_quality'
+  const receipt=f.docs.get(f.receipt('learn'))
+  assert.equal(receipt.fields.assessmentKind.stringValue,kind)
+  assert.equal((await f.readProgress()).awards[0].assessmentKind,kind)
+  if(mode!=='quiz')assert.equal(f.docs.get(f.entry()).fields.knowledgeObservation,undefined)
+  const replay=await f.request({mode:'quiz',action:'evaluate',answer:'Otra respuesta'})
+  assert.equal(replay.status,200)
+  assert.equal(replay.body.challenge.answer,answer)
+  assert.deepEqual(f.docs.get(f.receipt('learn')),receipt)
+  assert.equal(f.commits.length,1)
+  assert.equal(number(f.docs.get(f.summary),'xp'),20)
+ })
+}
+for(const scenario of ['sensitive','outage','invalid']){
+ test('universal assessment preserves base XP: '+scenario,async t=>{
+  const f=fixture(t,{universalAssessment:true})
+  f.reply(({context})=>json({choices:[{message:{content:context.answer?evaluation:JSON.stringify({question})}}]}))
+  assert.equal((await f.request({mode:'reflection'})).status,200)
+  if(scenario==='outage')f.reply(()=>json({},429))
+  if(scenario==='invalid')f.reply(()=>json({choices:[{message:{content:JSON.stringify({feedback,eligible:true,rubric:{relevance:99,clarity:2,application:2}})}}]}))
+  const completed=await f.request({mode:'reflection',action:'evaluate',answer:scenario==='sensitive'?'Mi medicación y salud':answer})
+  assert.equal(completed.status,200)
+  assert.deepEqual(completed.body.challenge.award,{xp:10,base:10,bonus:0})
+  assert.equal(completed.body.evaluation.status,'ungraded')
+  assert.equal(f.docs.get(f.receipt('learn')).fields.assessmentKind,undefined)
+  assert.equal((await f.readProgress()).awards[0].assessmentKind,undefined)
+  assert.equal(f.commits.length,1)
+ })
+}

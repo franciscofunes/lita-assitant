@@ -78,3 +78,12 @@ P5.1 backend local validation: Node 24 `node --test tests/integration/habit-life
 
 - P5.2e rollout: LTC #379 and Lita #115 merged, CI runs 51884857162 and 51885118551 successful. Production aliases verified READY: LTC dbdd20d994a09f24d410cb51cf867f35cb7c51b3 (dpl_2pSZHm9Buw3cy5obqNQU7mJmampH); Lita 136f61ae8bd0c8ad5298aafad72792db363a5596 (dpl_6Ve4WgdsTsp117hbYgJd94MK2y5f) after setting HABIT_UNIVERSAL_ASSESSMENT=true for production. Authenticated acceptance remains pending; latest queried 55-minute telemetry window returned no matching logs. No historical regrading.
 - P5.3a: report-only provisional latency budgets for fresh successful open (12s) and evaluate (15s), separate p95 and over-budget counts; minimum 20 observations per action before reporting budget status. These are engineering targets, not measured production baselines. CI and representative telemetry pending. No runtime timeout, retry, routing or XP changes. Next: inspect representative evidence before tuning runtime; P5.4 authenticated acceptance remains open.
+
+## Coordinated delivery — Lita and Nuby
+
+Nuby's companion roadmap lives in [LTC docs/nuby-aura-roadmap.md](https://github.com/franciscofunes/lleva-tus-cuentas/blob/main/docs/nuby-aura-roadmap.md). Preserve all existing P5 acceptance gates; the companion is a parallel frontend track, not a replacement.
+
+- N1: LTC #380 merged at 8cd6c2bd975ce5f797f00b2f8cc697b371bae8d8; CI partially pending and visual QA outstanding.
+- P5.3b: Lita #117 CI 51892513942 successful; merge pending at checkpoint. P5.3c retry analysis remains evidence-gated; no blind runtime tuning.
+- Next parallel increments: N2 floating companion and P5.3c retry diagnostics. N3 accessible comic overlay follows N2. N4 reflective AI integration requires owner-scoped consent, verified context, bounded requests, safe fallback, and no XP or financial writes. Reuse P5 telemetry/privacy conventions without mixing reflection with graded challenges.
+- P5.4 and N5: coordinated authenticated acceptance, mobile/WebGL, accessibility, replay integrity and deployment verification. Neither track is complete until its actual acceptance gates pass.

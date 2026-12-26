@@ -73,3 +73,5 @@ P5.1 backend local validation: Node 24 `node --test tests/integration/habit-life
 - P5.2d lifecycle checkpoint: LTC #378 and Lita #112 merged with green targeted CI. Add actual-handler flag-on tests for all four modes, persisted kind, replay, quiz-only knowledge, sensitive answer, invalid rubric and provider outage. CI pending; keep flag off. Remaining activation gates: sensitive-topic policy review, separate per-kind averages and authenticated production QA.
 
 - P5.2e preactivation UI gate: LTC #379 separates criterion averages and daily trends by explicit assessment kind, with neutral legacy counts and regression coverage. CI and deployment pending; keep universal flag off until sensitive-topic review and authenticated acceptance.
+
+- P5.2e safety checkpoint: conservative personal-finance disclosure guard shared by scoring and existing sensitive-topic checks; neutral educational finance remains eligible. Regression tests added; keyword matching is not exhaustive. LTC #379 merge and CI, authenticated acceptance and production flag activation remain pending. No historical regrading.

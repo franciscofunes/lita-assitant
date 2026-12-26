@@ -80,3 +80,13 @@ test('history exposes only validated explicit assessment kinds',()=>{
  assert.equal(publicHabitAssessment(fields).assessmentKind,undefined)
  assert.equal(publicHabitAssessment({...fields,assessmentKind:{stringValue:'invalid'}}).assessmentKind,undefined)
 })
+
+test('personal financial disclosures are participation only while neutral educational finance remains eligible',()=>{
+ const output=raw({relevance:2,clarity:2,application:2})
+ for(const mode of ['auto','reflection','action','quiz']){
+  for(const answer of ['Mi sueldo es privado','Mis ahorros','Gano USD 5000','My debt is high','Finanzas personales']){
+   assert.equal(scoreChallenge(output,mode,'Aprender','Pregunta '+answer,true).xp,10)
+  }
+  assert.equal(scoreChallenge(output,mode,'Educación financiera','Explicá el interés compuesto',true).xp,20)
+ }
+})

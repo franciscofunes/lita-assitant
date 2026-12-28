@@ -1,6 +1,6 @@
 # LTC + Lita habit evolution roadmap
 
-Canonical plan for habit challenges across this backend and franciscofunes/lleva-tus-cuentas. Updated 2026-12-26. Do not duplicate status in the frontend.
+Canonical plan for habit challenges across this backend and franciscofunes/lleva-tus-cuentas. Updated 2026-12-28. Do not duplicate status in the frontend.
 
 ## Status and acceptance gates
 | Phase | Status | Acceptance |
@@ -25,6 +25,11 @@ Use GitHub and Vercel connectors for live state; existing test suites for determ
 
 ## Handoff
 Current: P5.1 merged and both exact production SHAs READY. P5.2e assessment rollout merged/deployed; verify selected habit in an authenticated isolated account and continue P5.2 provider health/reporting using representative telemetry (no user content). P5.3 report increments a/b/c merged; representative data and runtime tuning decisions pending. P5.4 isolated authenticated production QA remains pending. Explicit fallback provenance, independent deployed Firestore rules verification and actual mobile QA remain open; local fallback stays reflection. Never recalculate XP on replay.
+
+## P5.4b — production evaluation reliability incident (2026-12-28)
+- Confirmed content-free production metrics on the current Lita alias: initial Groq GPT-OSS-120B generation HTTP 200, semantic novelty rejection, same-provider retry HTTP 429, OpenRouter Free HTTP 200 with all 1,100 completion tokens spent on reasoning and no valid feedback, NVIDIA HTTP 410; final request returned participation fallback (no accepted draft). Prior question generation succeeded. These metrics do not establish whether the rejected draft contained a valid rubric or the upstream causes of the 429/410.
+- Fix (in review): evaluate requests prioritize the current answer and accept structurally valid feedback without the lexical/semantic novelty veto or extra reviewer call. The existing generation prompt still requests a distinct useful contribution; questions retain both novelty gates, malformed output still fails over, and sensitive-topic/score/evidence validation and atomic XP remain unchanged. No provider configuration, credential, model selection, retry budget, Firestore rules or historical reward changes. 69 focused local tests passed, including lexical/semantic incident regression, question novelty and atomic replay.
+- LTC companion: distinguish graded, ungraded, unknown and mismatched assessment in the isolated fresh quiz journey; require a real valid persisted rubric (zero is valid) consistent with the award/replay, not just participation XP. Existing replay-only QA stays available. 19 offline checks passed locally. CI, exact deployment verification, fresh authenticated acceptance and representative provider health remain pending. Investigate OpenRouter reasoning allocation and NVIDIA retired/unavailable model separately before altering production settings. Existing fallback feedback remains immutable; any owner-requested feedback-only recovery must be designed independently of receipts and XP, with consent. Do not reset or regrade existing awards.
 
 ## Cross-repo checkpoint
 - LTC PR [#369](https://github.com/franciscofunes/lleva-tus-cuentas/pull/369): draft recovery implemented, review/CI pending. Session storage, 30-minute restore window, matching account/habit/period/question; no automatic submission. Expiration checked on access, not guaranteed physical deletion at deadline. Verify production and privacy lifecycle before closing P1.

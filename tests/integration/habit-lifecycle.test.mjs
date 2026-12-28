@@ -19,7 +19,7 @@ function fixture(t,{objectivePersistence=false,universalAssessment=false}={}){
  const uid='synthetic-'+(++seq),owner='users/'+uid
  const docs=new Map(),calls=[],modelCalls=[],commits=[]
  let stamp=0,providerReply=({context})=>json({choices:[{message:{content:JSON.stringify(context.answer?{feedback}:{question})}}]})
- let commitFailure=null,historyFailure=false
+ let commitFailure=null,historyFailure=false,noveltyReply=()=>json({choices:[{message:{content:'{"duplicate":false}'}}]})
  const set=(path,fields)=>{const doc={fields,updateTime:'stamp-'+(++stamp)};docs.set(path,doc);return doc}
  const habitPath=id=>owner+'/plannerItems/'+id
  const entry=(id='learn',frequency='daily',period=frequency==='daily'?day:monday())=>owner+'/plannerHabitChallenges/'+id+'/entries/'+frequency+'-'+period
@@ -47,7 +47,7 @@ function fixture(t,{objectivePersistence=false,universalAssessment=false}={}){
    const context=JSON.parse(body.messages[1].content)
    const call={provider:url.hostname,context,body};modelCalls.push(call)
    if(context.evidence)return json({choices:[{message:{content:'{"observations":[]}'}}]})
-   if(context.candidate)return json({choices:[{message:{content:'{"repeated":false}'}}]})
+   if(context.candidate)return noveltyReply(call)
    return providerReply(call)
   }
   assert.equal(url.hostname,'firestore.googleapis.com','No real external calls allowed')
@@ -93,7 +93,7 @@ function fixture(t,{objectivePersistence=false,universalAssessment=false}={}){
   const req=new Request('https://holalita.vercel.app/api/ltc/habit-challenges',{method:'POST',headers:{origin,authorization:'Bearer '+uid,'content-type':'application/json',...headers},body:JSON.stringify({action:'open',habitId:'learn',title:'Aprender informática',day,mode:'quiz',frequency:'daily',gamify:true,consent:true,useHistory:true,...patch})})
   const r=await POST(req);return {status:r.status,body:await r.json().catch(()=>null)}
  }
- return {docs,calls,modelCalls,commits,request,entry,receipt,summary,set,seedHabit,readProgress:async()=> (await habitProgressStore(uid)).readProgress(true),failHistory:()=>{historyFailure=true},reply:fn=>{providerReply=fn},failCommit:fn=>{commitFailure=fn},owner}
+ return {docs,calls,modelCalls,commits,request,entry,receipt,summary,set,seedHabit,readProgress:async()=> (await habitProgressStore(uid)).readProgress(true),failHistory:()=>{historyFailure=true},reply:fn=>{providerReply=fn},review:fn=>{noveltyReply=fn},failCommit:fn=>{commitFailure=fn},owner}
 }
 
 test('actual handler: open, reopen, evaluate, replay and weekly completion award XP once',async t=>{
@@ -430,3 +430,40 @@ for(const scenario of ['sensitive','outage','invalid']){
   assert.equal(f.commits.length,1)
  })
 }
+
+// Production incident: a usable evaluation was semantically rejected, then
+// retry/fallback providers exhausted quota, tokens or returned HTTP 410.
+for(const [label,priorFeedback] of [['lexical',feedback],['semantic','Una caché permite reutilizar cálculos y requiere una política de invalidación.']])test('current evaluation wins over '+label+' novelty and preserves the atomic graded receipt on replay',async t=>{
+ const f=fixture(t)
+ const prior=previousDay()
+ f.set(f.entry('learn','daily',prior),strings({habitId:'learn',day:prior,period:prior,frequency:'daily',title:'Aprender informática',mode:'quiz',question,answer,feedback:priorFeedback}))
+ f.set(f.entry(),strings({habitId:'learn',day,period:day,frequency:'daily',title:'Aprender informática',mode:'quiz',question,answer:'',feedback:''}))
+ const graded=JSON.stringify({...JSON.parse(evaluation),evidence:{relevance:'Redis permite guardar resultados'}})
+ let drafts=0
+ f.reply(()=>++drafts===1?json({choices:[{message:{content:graded}}]}):json({},429))
+ f.review(()=>json({choices:[{message:{content:'{"duplicate":true}'}}]}))
+ const result=await f.request({action:'evaluate',answer})
+ assert.equal(result.status,200);assert.equal(result.body.challenge.feedback,feedback)
+ assert.equal(result.body.evaluation.status,'graded');assert.equal(result.body.challenge.award.xp,20)
+ assert.equal(drafts,1);assert.equal(f.modelCalls.length,1)
+ assert.equal(f.modelCalls[0].context.recentOutputs[0],priorFeedback)
+ assert.equal(f.commits.length,1);assert.equal(number(f.docs.get(f.summary),'xp'),20)
+ const replay=await f.request({action:'evaluate',answer:'No debe volver a evaluar'})
+ assert.deepEqual(replay.body.evaluation,result.body.evaluation)
+ assert.equal(replay.body.challenge.answer,answer);assert.equal(f.modelCalls.length,1);assert.equal(f.commits.length,1)
+})
+
+test('semantic novelty still rejects repeated questions before accepting a different one',async t=>{
+ const f=fixture(t)
+ const prior=previousDay()
+ f.set(f.entry('learn','daily',prior),strings({habitId:'learn',day:prior,period:prior,frequency:'daily',title:'Aprender informática',mode:'quiz',question,answer,feedback}))
+ const first='¿Qué uso concreto de una caché evitaría trabajo repetido?'
+ const second='¿Qué ocurriría si el almacenamiento temporal se reinicia?'
+ let drafts=0,reviews=0
+ f.reply(()=>json({choices:[{message:{content:JSON.stringify({question:++drafts===1?first:second})}}]}))
+ f.review(()=>json({choices:[{message:{content:JSON.stringify({duplicate:++reviews===1})}}]}))
+ const result=await f.request()
+ assert.equal(result.status,200);assert.equal(result.body.challenge.question,second)
+ assert.equal(drafts,2);assert.equal(reviews,2)
+ assert.equal(f.commits.length,0)
+})

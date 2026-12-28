@@ -194,15 +194,17 @@ export async function POST(req:NextRequest){
       const raw=data.choices?.[0]?.message?.content
       let candidate:string
       try{candidate=modelText(raw,outputKey)}catch(e){telemetry.decision(provider,'invalid_output');throw e}
-      if(isRepeatedChallengeOutput(candidate,recentOutputs)){
+      // Novelty is a question-generation quality gate, never a prerequisite for
+      // evaluating the current answer. Repeated concepts/corrections can be valid.
+      if(input.action==='open'&&isRepeatedChallengeOutput(candidate,recentOutputs)){
        telemetry.decision(provider,'lexical_repeat');repeated=true;rejectedOutput=candidate;continue
       }
       // Review meaning separately, using the already selected provider and only
       // consent-scoped previous outputs. A review failure must not block a
       // useful response: the lexical guard still applies.
-      if(recentOutputs.length&&budget.timeout(4000)>=1500){
+      if(input.action==='open'&&recentOutputs.length&&budget.timeout(4000)>=1500){
        try{
-        const review=await telemetry.completion(provider,'novelty_review',()=>fetch(provider.baseUrl+'/chat/completions',{method:'POST',headers:{...provider.headers,Authorization:'Bearer '+token,'Content-Type':'application/json'},signal:AbortSignal.timeout(budget.timeout(4000)),body:JSON.stringify({model:provider.model,...generationOptions,messages:[{role:'system',content:noveltyReviewPrompt(input.action)},{role:'user',content:JSON.stringify({candidate,previous:recentOutputs,...(input.action==='evaluate'?{question:existing?.question,answer:input.answer}:{})})}],max_tokens:250,temperature:0})}))
+        const review=await telemetry.completion(provider,'novelty_review',()=>fetch(provider.baseUrl+'/chat/completions',{method:'POST',headers:{...provider.headers,Authorization:'Bearer '+token,'Content-Type':'application/json'},signal:AbortSignal.timeout(budget.timeout(4000)),body:JSON.stringify({model:provider.model,...generationOptions,messages:[{role:'system',content:noveltyReviewPrompt(input.action)},{role:'user',content:JSON.stringify({candidate,previous:recentOutputs})}],max_tokens:250,temperature:0})}))
         if(review.ok){
          const reviewed=review.data
          if(parseNoveltyReview(reviewed.choices?.[0]?.message?.content)===true){

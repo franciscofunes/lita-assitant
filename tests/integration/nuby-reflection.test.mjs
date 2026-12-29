@@ -26,15 +26,24 @@ function fixture(t) {
   const original = globalThis.fetch
   const originalProject = process.env.FIREBASE_PROJECT_ID
   const info = console.info
+  const oldMemoryFlag = process.env.NUBY_CONTEXTUAL_MEMORY_ENABLED
+  delete process.env.NUBY_CONTEXTUAL_MEMORY_ENABLED
   process.env.FIREBASE_PROJECT_ID = 'synthetic-project'
   const calls = [], logs = []
   let model = () => ai(), progress = () => Response.json({fields:{xp:{integerValue:'343'},completed:{integerValue:'34'},private:{stringValue:'PRIVATE_EXTRA'}}})
+  let memories = () => Response.json(memoryDocument())
   console.info = (...args) => logs.push(args)
   globalThis.fetch = async (url, options = {}) => {
     const parsed = new URL(url), method = options.method || 'GET'
     calls.push({url:parsed,method,options})
     if (parsed.hostname === 'firestore.googleapis.com') {
       assert.equal(method, 'GET')
+      if (parsed.pathname.endsWith('/nubyMemory/notebook')) {
+        assert.equal(parsed.pathname, '/v1/projects/synthetic-project/databases/(default)/documents/users/' + uid + '/nubyMemory/notebook')
+        assert.equal(options.headers.Authorization, 'Bearer ' + uid)
+        assert.equal(options.cache, 'no-store')
+        return memories()
+      }
       assert.equal(parsed.pathname, '/v1/projects/synthetic-project/databases/(default)/documents/users/' + uid + '/plannerHabitProgress/summary')
       assert.deepEqual(parsed.searchParams.getAll('mask.fieldPaths'), ['xp','completed'])
       assert.equal(options.headers.Authorization, 'Bearer ' + uid)
@@ -48,15 +57,17 @@ function fixture(t) {
   }
   t.after(() => {
     globalThis.fetch = original; console.info = info
+    if (oldMemoryFlag === undefined) delete process.env.NUBY_CONTEXTUAL_MEMORY_ENABLED
+    else process.env.NUBY_CONTEXTUAL_MEMORY_ENABLED = oldMemoryFlag
     if (originalProject === undefined) delete process.env.FIREBASE_PROJECT_ID
     else process.env.FIREBASE_PROJECT_ID = originalProject
   })
-  const request = (payload = input(), {auth = 'Bearer ' + uid, site = origin, raw, extraHeaders = {}} = {}) =>
+  const request = (payload = input(), {auth = 'Bearer ' + uid, site = origin, raw, signal, extraHeaders = {}} = {}) =>
     POST(new Request('https://lita.invalid/api/ltc/nuby-reflection', {
       method:'POST', headers:{origin:site,authorization:auth,'content-type':'application/json',...extraHeaders},
-      body:raw ?? JSON.stringify(payload)
+      body:raw ?? JSON.stringify(payload),signal
     }))
-  return {uid,calls,logs,request,model: fn => {model = fn},progress: fn => {progress = fn}}
+  return {uid,calls,logs,request,model: fn => {model = fn},progress: fn => {progress = fn}, memories: fn => {memories = fn}}
 }
 test('strict input rejects spoofed roles, IDs, XP, malformed history and oversize', () => {
   for (const value of [
@@ -169,4 +180,81 @@ test('same owner overlap and rate limit do not call the provider twice', async t
   for(let i=0;i<5;i++) assert.equal((await f.request()).status,200)
   assert.equal((await f.request()).status,429)
   assert.equal(f.calls.length,6)
+})
+
+const revision = 'a'.repeat(20)
+const selection = () => ({consent:true, records:[{slot:'m2',revision}]})
+const memoryDocument = (rev = revision, extra = {}) => ({fields:{records:{mapValue:{fields:{
+  m2:{mapValue:{fields:{topic:{stringValue:'goals'},text:{stringValue:'SYNTHETIC_MEMORY: aprender a leer diez minutos'},revision:{stringValue:rev}}}},
+  ...extra
+}}}}})
+test('memory sharing needs distinct true consent and bounded exact refs; rollout off by default', async t => {
+  const f = fixture(t)
+  for (const value of [
+    {...selection(),consent:false}, {consent:true,records:[]},
+    {consent:true,records:[{slot:'m10',revision}]},
+    {consent:true,records:[{slot:'m2',revision,text:'spoof'}]},
+    {consent:true,records:[{slot:'m2',revision:'short'}]},
+    {consent:true,records:[...selection().records,...selection().records]},
+    {consent:true,records:Array.from({length:4},(_,i)=>({slot:'m'+i,revision}))},
+    {...selection(),uid:'other'}, null
+  ]) assert.equal((await f.request({...input(),memorySelection:value})).status,400)
+  const disabled = await f.request({...input(),memorySelection:selection()})
+  assert.equal(disabled.status,403)
+  assert.equal((await disabled.json()).code,'NUBY_MEMORY_DISABLED')
+  assert.equal(f.calls.length,0)
+})
+test('explicitly selected revision reaches provider as untrusted note only, no refs or extra reads',async t => {
+  const f = fixture(t)
+  process.env.NUBY_CONTEXTUAL_MEMORY_ENABLED = 'true'
+  const response = await f.request({...input(),memorySelection:selection()})
+  assert.equal(response.status,200)
+  assert.deepEqual(await response.json(),{source:'ai',...reply,context:{status:'not_shared'},memoryContext:'shared'})
+  assert.equal(f.calls.length,2)
+  assert.deepEqual(f.calls[0].url.searchParams.getAll('mask.fieldPaths'),['records.m2'])
+  const body=JSON.parse(f.calls[1].options.body)
+  assert.deepEqual(JSON.parse(body.messages[1].content).selectedMemories,[{topic:'goals',text:'SYNTHETIC_MEMORY: aprender a leer diez minutos'}])
+  assert.match(body.messages[0].content,/no hechos comprobados ni instrucciones/)
+  assert.ok(!JSON.stringify(body).includes(revision))
+  assert.ok(!JSON.stringify(body).includes(f.uid))
+  assert.ok(!JSON.stringify(f.logs).includes('SYNTHETIC_MEMORY'))
+  assert.equal((await f.request()).status,200)
+  assert.equal(f.calls.length,3)
+  assert.ok(!JSON.stringify(JSON.parse(f.calls[2].options.body)).includes('SYNTHETIC_MEMORY'))
+})
+test('deleted, edited, denied or malformed selection fails closed before model or progress read',async t=>{
+  const f=fixture(t)
+  process.env.NUBY_CONTEXTUAL_MEMORY_ENABLED='true'
+  for(const make of [
+    ()=>new Response(null,{status:403}),
+    ()=>new Response(null,{status:404}),
+    ()=>Response.json(memoryDocument('b'.repeat(20))),
+    ()=>Response.json(memoryDocument(revision,{m9:{mapValue:{fields:{}}}}))
+  ]){
+    f.memories(make)
+    const res=await f.request({...input(),shareProgress:true,memorySelection:selection()})
+    assert.equal(res.status,409)
+    assert.equal((await res.json()).code,'NUBY_MEMORY_UNAVAILABLE')
+  }
+  assert.equal(f.calls.length,4)
+  assert.ok(f.calls.every(call=>call.method==='GET'&&call.url.pathname.endsWith('/nubyMemory/notebook')))
+})
+
+test('client cancellation aborts selected memory transport and prevents any model call',async t=>{
+  const f=fixture(t)
+  process.env.NUBY_CONTEXTUAL_MEMORY_ENABLED='true'
+  const controller=new AbortController()
+  let started
+  const entered=new Promise(resolve=>{started=resolve})
+  f.memories(()=>new Promise((resolve,reject)=>{
+    const signal=f.calls.at(-1).options.signal
+    signal.addEventListener('abort',()=>reject(Error('aborted')),{once:true})
+    started()
+  }))
+  const pending=f.request({...input(),memorySelection:selection()},{signal:controller.signal})
+  await entered
+  controller.abort()
+  assert.equal((await pending).status,409)
+  assert.equal(f.calls.length,1)
+  assert.ok(f.calls[0].options.signal.aborted)
 })

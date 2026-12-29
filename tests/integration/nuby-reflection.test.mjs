@@ -62,10 +62,10 @@ function fixture(t) {
     if (originalProject === undefined) delete process.env.FIREBASE_PROJECT_ID
     else process.env.FIREBASE_PROJECT_ID = originalProject
   })
-  const request = (payload = input(), {auth = 'Bearer ' + uid, site = origin, raw, extraHeaders = {}} = {}) =>
+  const request = (payload = input(), {auth = 'Bearer ' + uid, site = origin, raw, signal, extraHeaders = {}} = {}) =>
     POST(new Request('https://lita.invalid/api/ltc/nuby-reflection', {
       method:'POST', headers:{origin:site,authorization:auth,'content-type':'application/json',...extraHeaders},
-      body:raw ?? JSON.stringify(payload)
+      body:raw ?? JSON.stringify(payload),signal
     }))
   return {uid,calls,logs,request,model: fn => {model = fn},progress: fn => {progress = fn}, memories: fn => {memories = fn}}
 }
@@ -238,4 +238,23 @@ test('deleted, edited, denied or malformed selection fails closed before model o
   }
   assert.equal(f.calls.length,4)
   assert.ok(f.calls.every(call=>call.method==='GET'&&call.url.pathname.endsWith('/nubyMemory/notebook')))
+})
+
+test('client cancellation aborts selected memory transport and prevents any model call',async t=>{
+  const f=fixture(t)
+  process.env.NUBY_CONTEXTUAL_MEMORY_ENABLED='true'
+  const controller=new AbortController()
+  let started
+  const entered=new Promise(resolve=>{started=resolve})
+  f.memories(()=>new Promise((resolve,reject)=>{
+    const signal=f.calls.at(-1).options.signal
+    signal.addEventListener('abort',()=>reject(Error('aborted')),{once:true})
+    started()
+  }))
+  const pending=f.request({...input(),memorySelection:selection()},{signal:controller.signal})
+  await entered
+  controller.abort()
+  assert.equal((await pending).status,409)
+  assert.equal(f.calls.length,1)
+  assert.ok(f.calls[0].options.signal.aborted)
 })

@@ -4,7 +4,7 @@ import { isAllowedLtcAdviceOrigin } from '@/lib/ltcAdvice'
 import { getProviderAttemptOrder, resolveProviderAuthToken } from '@/lib/aiProviders'
 import { habitProviderOptions } from '@/lib/habitChallenges'
 import { NUBY_MAX_BODY_BYTES, parseNubyInput, parseNubyProgress, parseNubyReply,
-  nubyMessages, readNubyBody, type NubyProgressContext } from '@/lib/nubyReflection'
+  nubyMessages, readNubyBody, parseNubyMemories, type NubyInput, type NubyProgressContext } from '@/lib/nubyReflection'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -46,6 +46,20 @@ async function readProgress(uid: string, authorization: string): Promise<NubyPro
   return { status: 'unavailable' }
 }
 
+async function readMemories(uid: string, authorization: string, selection: NonNullable<NubyInput['memorySelection']>, signal: AbortSignal) {
+  const project = (process.env.FIREBASE_PROJECT_ID || process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || '').trim()
+    .replace(/^[\"']([a-z0-9-]{5,100})[\"']$/, '$1')
+  if (!/^[a-z0-9-]{5,100}$/.test(project)) throw Error('MEMORY_UNAVAILABLE')
+  const url = new URL('https://firestore.googleapis.com/v1/projects/' + project + '/databases/(default)/documents/users/' +
+    encodeURIComponent(uid) + '/nubyMemory/notebook')
+  for (const ref of selection.records) url.searchParams.append('mask.fieldPaths', 'records.' + ref.slot)
+  const boundedSignal = AbortSignal.any([signal, AbortSignal.timeout(3500)])
+  const response = await fetch(url.toString(), { method: 'GET', headers: { Authorization: authorization },
+    cache: 'no-store', signal: boundedSignal })
+  if (!response.ok) { void response.body?.cancel().catch(() => {}); throw Error('MEMORY_UNAVAILABLE') }
+  return parseNubyMemories(JSON.parse(await readNubyBody(response.body, 12000, boundedSignal)), selection)
+}
+
 async function within<T>(promise: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
@@ -69,6 +83,10 @@ export async function POST(req: NextRequest) {
     input = parseNubyInput(JSON.parse(await readNubyBody(req.body, NUBY_MAX_BODY_BYTES, AbortSignal.timeout(3000))))
   } catch { return json(origin, 400, { error: 'Solicitud inválida o sin consentimiento explícito.' }) }
 
+  // Rollout gate: absent or false until integrated rules, retention and QA are verified.
+  if (input.memorySelection && process.env.NUBY_CONTEXTUAL_MEMORY_ENABLED !== 'true')
+    return json(origin, 403, { code: 'NUBY_MEMORY_DISABLED', error: 'Los recuerdos compartidos todavía no están disponibles.' })
+
   const now = Date.now()
   if (pending.has(uid)) return json(origin, 409, { error: 'Nuby ya está pensando.' })
   if (hits.size >= 500) for (const [key, times] of Array.from(hits.entries())) {
@@ -84,8 +102,13 @@ export async function POST(req: NextRequest) {
   let attempts = 0
   let outcome = 'unavailable'
   try {
+    let memories: Awaited<ReturnType<typeof readMemories>> | undefined
+    if (input.memorySelection) {
+      try { memories = await readMemories(uid, authorization!, input.memorySelection, req.signal) }
+      catch { return json(origin, 409, { code: 'NUBY_MEMORY_UNAVAILABLE', error: 'No se pudieron verificar los recuerdos seleccionados.' }) }
+    }
     const context: NubyProgressContext = input.shareProgress ? await readProgress(uid, authorization!) : { status: 'not_shared' }
-    const messages = nubyMessages(input, context)
+    const messages = nubyMessages(input, context, memories)
     for (const provider of getProviderAttemptOrder().slice(0, 2)) {
       if (req.signal.aborted || deadline - Date.now() < 1500) break
       attempts++
@@ -96,7 +119,7 @@ export async function POST(req: NextRequest) {
         const response = await fetch(provider.baseUrl + '/chat/completions', {
           method: 'POST',
           headers: { ...provider.headers, Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-          cache: 'no-store', signal: AbortSignal.timeout(remaining),
+          cache: 'no-store', signal: AbortSignal.any([req.signal, AbortSignal.timeout(remaining)]),
           body: JSON.stringify({ model: provider.model, ...habitProviderOptions(provider), messages, max_tokens: 650, temperature: 0.7 })
         })
         if (!response.ok) { void response.body?.cancel().catch(() => {}); continue }
@@ -104,7 +127,7 @@ export async function POST(req: NextRequest) {
         const reply = parseNubyReply(data?.choices?.[0]?.message?.content)
         if (!reply || req.signal.aborted) continue
         outcome = 'generated'
-        return json(origin, 200, { source: 'ai', ...reply, context })
+        return json(origin, 200, { source: 'ai', ...reply, context, ...(memories ? { memoryContext: 'shared' } : {}) })
       } catch { /* Never log input, output, token, upstream body or error details. */ }
     }
     return json(origin, 503, { code: 'NUBY_UNAVAILABLE', source: 'unavailable', error: 'Nuby no pudo responder ahora. Podés reintentar o seguir con una reflexión sin IA.' })

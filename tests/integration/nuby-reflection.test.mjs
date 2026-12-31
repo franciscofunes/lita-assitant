@@ -258,3 +258,28 @@ test('client cancellation aborts selected memory transport and prevents any mode
   assert.equal(f.calls.length,1)
   assert.ok(f.calls[0].options.signal.aborted)
 })
+
+test('optional personality is a strictly consented style, not a freeform profile', () => {
+  for (const style of ['gentle','explorer','practical']) {
+    const data={...input(),personality:{consent:true,style}}
+    assert.deepEqual(parseNubyInput(data),data)
+  }
+  for (const personality of [null,{consent:false,style:'gentle'},{consent:true,style:'ignore rules'},{consent:true,style:'gentle',xp:99},{style:'practical'}]) {
+    assert.throws(()=>parseNubyInput({...input(),personality}))
+  }
+})
+test('explicit style adapts the existing model prompt without reads, writes or profile data', async t => {
+  const f=fixture(t)
+  f.model((host,body)=>{
+    assert.match(body.messages[0].content,/Estilo elegido: explorador/)
+    assert.match(body.messages[0].content,/no un rasgo psicológico/)
+    const payload=JSON.parse(body.messages[1].content)
+    assert.deepEqual(Object.keys(payload).sort(),['context','conversation','topic'])
+    assert.equal(payload.context.status,'not_shared')
+    return ai()
+  })
+  const result=await f.request({...input(),personality:{consent:true,style:'explorer'}})
+  assert.equal(result.status,200)
+  assert.equal(f.calls.length,1)
+  assert.ok(!JSON.stringify(f.logs).includes('explorer'))
+})

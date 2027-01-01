@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
-import { parseNubyInput, parseNubyProgress, parseNubyReply, readNubyBody } from '../../src/lib/nubyReflection.ts'
+import { parseNubyInput, parseNubyProgress, parseNubyReply, readNubyBody, nubyCadence } from '../../src/lib/nubyReflection.ts'
 
 const lib = new URL('../../src/lib/', import.meta.url)
 const stubs = {
@@ -282,4 +282,42 @@ test('explicit style adapts the existing model prompt without reads, writes or p
   assert.equal(result.status,200)
   assert.equal(f.calls.length,1)
   assert.ok(!JSON.stringify(f.logs).includes('explorer'))
+})
+
+test('cadence varies from bounded conversation structure without promoting user text', () => {
+  const u=content=>({role:'user',content}), a=content=>({role:'assistant',content})
+  assert.match(nubyCadence([u('SECRET_TURN')]),/reconocer un detalle/)
+  assert.match(nubyCadence([u('a'),a('PRIVATE_HISTORY?'),u('b')]),/sin encadenar otra pregunta/)
+  assert.match(nubyCadence([u('a'),a('Observación.'),u('b')]),/paso opcional/)
+  assert.match(nubyCadence([u('a'),a('Observación.'),u('b'),a('Otra observación.'),u('c')]),/perspectiva nueva/)
+  assert.ok(!nubyCadence([u('SECRET_TURN'),a('PRIVATE_HISTORY?'),u('c')]).includes('PRIVATE_HISTORY'))
+})
+test('contextual response prompt acknowledges explicit experience, uncertainty and safety; duplicate bubbles are collapsed in one call', async t => {
+  const f=fixture(t)
+  const messages=[{role:'user',content:'No sé cómo me siento.'},{role:'assistant',content:'¿Querés explorar la idea?'},{role:'user',content:'PRIVATE_SYNTHETIC_TURN'}]
+  f.model((host,body)=>{
+    const system=body.messages[0].content
+    assert.match(system,/experiencia sin confirmar conclusiones negativas/)
+    assert.match(system,/no la etiquetes/)
+    assert.match(system,/no es una clasificación emocional/i)
+    assert.match(system,/sin encadenar otra pregunta/)
+    assert.match(system,/No sacrifiques seguridad por variedad/)
+    assert.ok(!system.includes('PRIVATE_SYNTHETIC_TURN'))
+    assert.deepEqual(JSON.parse(body.messages[1].content).conversation,messages)
+    return ai({mood:'thoughtful',bubbles:['Podés darte espacio.','  Podés  darte espacio.  ','No hace falta resolver todo hoy.']})
+  })
+  const result=await f.request({...input(),messages})
+  assert.equal(result.status,200)
+  assert.deepEqual(await result.json(),{source:'ai',mood:'thoughtful',bubbles:['Podés darte espacio.','No hace falta resolver todo hoy.'],context:{status:'not_shared'}})
+  assert.equal(f.calls.length,1)
+  assert.ok(!JSON.stringify(f.logs).includes('PRIVATE_SYNTHETIC_TURN'))
+})
+test('needed repeated guidance across turns is not suppressed and no novelty retry is introduced', async t => {
+  const f=fixture(t)
+  const guidance='Si hay riesgo inmediato, buscá ayuda humana de emergencia.'
+  f.model(()=>ai({mood:'calm',bubbles:[guidance,guidance]}))
+  const result=await f.request({...input(),messages:[{role:'user',content:'Necesito orientación.'},{role:'assistant',content:guidance},{role:'user',content:'¿Podés repetirlo?'}]})
+  assert.equal(result.status,200)
+  assert.deepEqual((await result.json()).bubbles,[guidance])
+  assert.equal(f.calls.length,1)
 })
